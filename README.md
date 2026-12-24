@@ -30,7 +30,7 @@ SpaceVault lets you monitor, record, archive, and summarize live X Spaces direct
 
 ### 1. Clone the repository
 ```bash
-git clone [https://github.com/GarageCodeLabs/SpaceVault.git](https://github.com/GarageCodeLabs/SpaceVault.git)
+git clone https://github.com/GarageCodeLabs/SpaceVault.git
 cd SpaceVault
 ```
 
