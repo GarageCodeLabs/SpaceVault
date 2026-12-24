@@ -47,7 +47,14 @@ docker compose up -d --build
 
 *(Never commit your `.env` file, API keys, or session cookies to version control.)*
 
----
+## Support SpaceVault
+
+SpaceVault is free and open-source under **AGPL-3.0**. If it saves you time or helps you archive your favorite Spaces, tips are appreciated:
+
+- **Buy Me a Coffee:** [buymeacoffee.com/GarageCodeLabs](https://buymeacoffee.com/GarageCodeLabs)
+- **Bitcoin (On-Chain):** bc1qnsy3efz2wdjmt9kls2z6smvlpn8y3d7s8hkp4a
+  
+--
 
 ## License
 
