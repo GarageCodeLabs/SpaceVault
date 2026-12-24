@@ -1,0 +1,15 @@
+{
+  "name": "spacevault",
+  "version": "1.0.0",
+  "private": true,
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "chokidar": "^3.6.0",
+    "express": "^4.21.2",
+    "js-yaml": "^4.1.0",
+    "web-push": "^3.6.7"
+  }
+}

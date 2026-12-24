@@ -1,0 +1,632 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="SpaceVault" />
+  <meta name="theme-color" content="#000000" />
+  <link rel="manifest" href="/manifest.json" />
+  <title>SpaceVault</title>
+  <style>
+    :root {
+      --bg: #000000;
+      --card: #121216;
+      --card2: #1b1b22;
+      --border: #272730;
+      --text: #f5f5f7;
+      --muted: #9898a6;
+      --accent: #8b5cf6;
+      --accent-soft: rgba(139, 92, 246, 0.18);
+      --red: #ef4444;
+      --green: #22c55e;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", sans-serif;
+      padding-top: env(safe-area-inset-top);
+      padding-bottom: calc(82px + env(safe-area-inset-bottom));
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: rgba(0,0,0,0.85);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      padding: 14px 18px 12px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    header h1 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.3px; }
+    .pill {
+      font-size: 12px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--card2);
+      color: var(--muted);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); }
+    .dot.live { background: var(--red); animation: pulse 1.2s infinite; }
+    @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.3; } }
+
+    main { padding: 14px 16px; max-width: 680px; margin: 0 auto; }
+    .tab { display: none; }
+    .tab.active { display: block; }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 14px 16px;
+      margin-bottom: 12px;
+    }
+    .space-title { font-size: 16px; font-weight: 600; margin: 0 0 6px; line-height: 1.3; }
+    .meta { font-size: 13px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 10px; }
+    .progress-bar { height: 4px; background: var(--card2); border-radius: 99px; overflow: hidden; margin-top: 10px; }
+    .progress-fill { height: 100%; background: var(--accent); }
+
+    .row { display: flex; gap: 10px; align-items: center; }
+    .between { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+    button {
+      border: none;
+      border-radius: 12px;
+      font-weight: 600;
+      font-size: 14px;
+      cursor: pointer;
+      color: var(--text);
+      background: var(--card2);
+      padding: 10px 14px;
+    }
+    button.primary { background: var(--accent); color: #fff; }
+    button.danger { background: rgba(239,68,68,0.16); color: #f87171; }
+    button.small { padding: 7px 11px; font-size: 12px; border-radius: 10px; }
+    input, select {
+      width: 100%;
+      background: var(--card2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 12px;
+      padding: 12px 14px;
+      font-size: 15px;
+      outline: none;
+    }
+
+    #miniPlayer {
+      position: fixed;
+      left: 0; right: 0;
+      bottom: calc(64px + env(safe-area-inset-bottom));
+      z-index: 28;
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 12px;
+      background: rgba(20,20,28,0.96);
+      border-top: 1px solid var(--border);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+    }
+    #miniPlayer.open { display: flex; }
+    #miniPlayer .mini-title { flex: 1; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    body.has-mini { padding-bottom: calc(136px + env(safe-area-inset-bottom)); }
+
+    nav.bottom {
+      position: fixed;
+      left: 0; right: 0; bottom: 0;
+      z-index: 30;
+      background: rgba(12,12,16,0.94);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      border-top: 1px solid var(--border);
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      padding: 8px 6px calc(8px + env(safe-area-inset-bottom));
+    }
+    nav.bottom button {
+      background: transparent;
+      color: var(--muted);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 3px;
+      font-size: 11px;
+      padding: 6px 4px;
+      position: relative;
+    }
+    nav.bottom button.active { color: var(--accent); }
+    .badge {
+      position: absolute;
+      top: 2px; right: 20%;
+      background: var(--red);
+      color: #fff;
+      font-size: 10px;
+      padding: 1px 6px;
+      border-radius: 99px;
+      display: none;
+    }
+
+    #playerSheet {
+      position: fixed;
+      inset: 0;
+      z-index: 50;
+      background: var(--bg);
+      display: none;
+      flex-direction: column;
+      padding-top: env(safe-area-inset-top);
+      padding-bottom: env(safe-area-inset-bottom);
+      overflow-y: auto;
+    }
+    #playerSheet.open { display: flex; }
+    .player-head {
+      padding: 12px 16px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 1px solid var(--border);
+    }
+    .player-body { padding: 16px 16px 96px; max-width: 680px; width: 100%; margin: 0 auto; }
+    .now-speaking {
+      background: linear-gradient(135deg, rgba(139,92,246,0.22), rgba(59,130,246,0.12));
+      border: 1px solid rgba(139,92,246,0.45);
+      border-radius: 18px;
+      padding: 18px;
+      text-align: center;
+      margin: 12px 0 16px;
+    }
+    .now-speaking .label { font-size: 11px; text-transform: uppercase; letter-spacing: 1.2px; color: #c4b5fd; }
+    .now-speaking .name { font-size: 24px; font-weight: 700; margin-top: 6px; }
+    .now-speaking .handle { font-size: 14px; color: var(--muted); margin-top: 2px; }
+    .now-speaking .quote { font-size: 14px; color: #e4e4ec; margin-top: 10px; line-height: 1.4; min-height: 20px; }
+
+    input[type="range"] {
+      width: 100%;
+      padding: 0;
+      background: transparent;
+      border: none;
+      accent-color: var(--accent);
+    }
+    .controls {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      gap: 18px;
+      margin: 14px 0;
+    }
+    .play-btn {
+      width: 64px; height: 64px;
+      border-radius: 50%;
+      background: var(--accent);
+      font-size: 24px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .skip-btn { width: 52px; height: 52px; border-radius: 50%; font-size: 13px; }
+
+    .summary-box {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px;
+      margin: 14px 0;
+      font-size: 14px;
+      line-height: 1.5;
+      white-space: pre-wrap;
+    }
+    .ts-link {
+      display: inline-block;
+      background: var(--accent-soft);
+      color: #c4b5fd;
+      padding: 1px 7px;
+      border-radius: 6px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .transcript-list {
+      max-height: 360px;
+      overflow-y: auto;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      background: var(--card);
+      margin-top: 10px;
+    }
+    .cue {
+      padding: 10px 14px;
+      border-bottom: 1px solid #1d1d24;
+      cursor: pointer;
+    }
+    .cue.active { background: var(--accent-soft); border-left: 3px solid var(--accent); }
+    .cue-meta { font-size: 12px; color: #c4b5fd; font-weight: 600; margin-bottom: 2px; }
+    .cue-text { font-size: 14px; line-height: 1.35; }
+    .empty { text-align: center; color: var(--muted); padding: 40px 16px; font-size: 14px; }
+    pre.logs {
+      background: #09090b;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px;
+      font-size: 11px;
+      color: #a1a1aa;
+      overflow-x: auto;
+      max-height: 220px;
+    }
+  
+    .speaker-strip { display: flex; align-items: center; gap: 10px; margin: 8px 0 12px; flex-wrap: wrap; }
+    .avatar-pill { display: inline-flex; align-items: center; gap: 8px; background: var(--card2); border: 1px solid var(--border); border-radius: 999px; padding: 4px 10px 4px 4px; font-size: 13px; }
+    .avatar-img { width: 28px; height: 28px; border-radius: 50%; object-fit: cover; background: #262630; }
+    .avatar-fallback { width: 28px; height: 28px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; background: var(--accent); color: #fff; }
+    .avatar-label { color: var(--muted); font-size: 11px; margin-right: 2px; }
+  
+  
+    .lib-avatar { width: 34px; height: 34px; border-radius: 50%; object-fit: cover; flex: 0 0 34px; background: #262630; }
+    .lib-fallback { width: 34px; height: 34px; border-radius: 50%; flex: 0 0 34px; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; background: var(--accent); color: #fff; }
+    .now-speaking-row { display: flex; align-items: center; justify-content: center; gap: 12px; margin-top: 6px; }
+    .now-speaking-avatar { width: 44px; height: 44px; border-radius: 50%; object-fit: cover; background: #262630; border: 1px solid var(--border); }
+    .now-speaking-fallback { width: 44px; height: 44px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 15px; font-weight: 700; background: var(--accent); color: #fff; }
+
+  
+/* Summary spacing polish */
+.summary-heading { margin: 12px 0 6px; font-size: 1rem; font-weight: 700; }
+.summary-list { margin: 6px 0 12px 18px; padding: 0; }
+.summary-list li { margin-bottom: 8px; line-height: 1.48; }
+.summary-p { margin: 6px 0; line-height: 1.48; }
+
+/* Speaker jump chips */
+.speaker-chips {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 6px 2px 10px;
+  margin-top: 6px;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+.speaker-chips::-webkit-scrollbar { display: none; }
+.speaker-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: #e5e7eb;
+  border-radius: 999px;
+  padding: 4px 10px 4px 4px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.speaker-chip.active {
+  background: rgba(139, 92, 246, 0.28);
+  border-color: rgba(167, 139, 250, 0.75);
+  color: #fff;
+}
+.speaker-chip img {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  object-fit: cover;
+  background: #27272a;
+}
+
+
+    /* === SpaceVault Multi-Theme Switcher === */
+    #sv-theme-btn {
+      position: fixed;
+      left: 14px;
+      bottom: calc(92px + env(safe-area-inset-bottom));
+      z-index: 60;
+      width: 40px;
+      height: 40px;
+      border-radius: 50%;
+      border: 1px solid rgba(255,255,255,0.16);
+      background: rgba(18,18,24,0.85);
+      color: #f5f5f7;
+      font-size: 18px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      box-shadow: 0 6px 20px rgba(0,0,0,0.45);
+      cursor: pointer;
+    }
+    #sv-theme-menu {
+      position: fixed;
+      left: 14px;
+      bottom: calc(140px + env(safe-area-inset-bottom));
+      z-index: 61;
+      display: none;
+      flex-direction: column;
+      gap: 6px;
+      padding: 10px;
+      min-width: 175px;
+      border-radius: 14px;
+      border: 1px solid rgba(255,255,255,0.14);
+      background: rgba(16,16,22,0.92);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      box-shadow: 0 12px 32px rgba(0,0,0,0.55);
+    }
+    #sv-theme-menu.open { display: flex; }
+    .sv-theme-opt {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      width: 100%;
+      padding: 8px 10px;
+      border-radius: 10px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: #f5f5f7;
+      font-size: 13px;
+      font-weight: 500;
+      text-align: left;
+      cursor: pointer;
+    }
+    .sv-theme-opt.active {
+      background: rgba(255,255,255,0.1);
+      border-color: rgba(255,255,255,0.18);
+    }
+    .sv-swatch {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      flex: 0 0 12px;
+    }
+
+    /* Theme: Purple Glass */
+    body[data-sv-theme="purple-glass"] {
+      --bg: #07070b;
+      --card: rgba(20, 20, 28, 0.78);
+      --card2: rgba(34, 34, 46, 0.88);
+      --border: rgba(255, 255, 255, 0.08);
+      --accent: #9b6dff;
+      --accent-soft: rgba(155, 109, 255, 0.16);
+      background: radial-gradient(ellipse 80% 45% at 50% -10%, rgba(139, 92, 246, 0.24), transparent 65%), #07070b !important;
+      font-variant-numeric: tabular-nums;
+    }
+    body[data-sv-theme="purple-glass"] .card {
+      background: var(--card) !important;
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid var(--border) !important;
+      border-radius: 16px !important;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.3);
+    }
+    body[data-sv-theme="purple-glass"] .progress-fill {
+      background: linear-gradient(90deg, #7c3aed, #c084fc) !important;
+      box-shadow: 0 0 10px rgba(155, 109, 255, 0.55);
+    }
+    body[data-sv-theme="purple-glass"] .play-btn {
+      background: linear-gradient(135deg, #8b5cf6, #6d28d9) !important;
+      box-shadow: 0 8px 24px rgba(124, 58, 237, 0.45);
+    }
+
+    /* Theme: Emerald Dark (Spotify-like) */
+    body[data-sv-theme="emerald"] {
+      --bg: #0c0f0e;
+      --card: #161b18;
+      --card2: #1f2622;
+      --border: rgba(255, 255, 255, 0.07);
+      --accent: #1db954;
+      --accent-soft: rgba(29, 185, 84, 0.16);
+      background: radial-gradient(ellipse 80% 40% at 50% -10%, rgba(29, 185, 84, 0.16), transparent 65%), #0c0f0e !important;
+      font-variant-numeric: tabular-nums;
+    }
+    body[data-sv-theme="emerald"] .card {
+      background: var(--card) !important;
+      border: 1px solid var(--border) !important;
+      border-radius: 14px !important;
+    }
+    body[data-sv-theme="emerald"] .progress-fill,
+    body[data-sv-theme="emerald"] .play-btn {
+      background: #1db954 !important;
+      color: #051b0c !important;
+    }
+    body[data-sv-theme="emerald"] .cue-meta,
+    body[data-sv-theme="emerald"] .now-speaking .label { color: #6ee7b7 !important; }
+
+    /* Theme: iOS Slate Blue */
+    body[data-sv-theme="ios-blue"] {
+      --bg: #080b12;
+      --card: rgba(22, 29, 43, 0.78);
+      --card2: rgba(34, 44, 64, 0.88);
+      --border: rgba(148, 163, 184, 0.14);
+      --accent: #38bdf8;
+      --accent-soft: rgba(56, 189, 248, 0.16);
+      background: radial-gradient(ellipse 80% 45% at 50% -10%, rgba(56, 189, 248, 0.18), transparent 65%), #080b12 !important;
+      font-variant-numeric: tabular-nums;
+    }
+    body[data-sv-theme="ios-blue"] .card {
+      background: var(--card) !important;
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border: 1px solid var(--border) !important;
+      border-radius: 16px !important;
+    }
+    body[data-sv-theme="ios-blue"] .progress-fill,
+    body[data-sv-theme="ios-blue"] .play-btn {
+      background: linear-gradient(135deg, #38bdf8, #2563eb) !important;
+    }
+    body[data-sv-theme="ios-blue"] .cue-meta,
+    body[data-sv-theme="ios-blue"] .now-speaking .label { color: #7dd3fc !important; }
+
+  
+    #svBackupsFab { display: none !important; }
+  
+#sv-theme-btn{display:none!important;}
+</style>
+</head>
+<body>
+  <header>
+    <h1>SpaceVault</h1>
+    <div id="statusPill" class="pill"><span class="dot"></span><span>Ready</span></div>
+  </header>
+
+  <main>
+    <section id="tab-library" class="tab active">
+      <div id="libraryList"></div>
+    </section>
+
+    <section id="tab-live" class="tab">
+      <div class="card">
+        <div class="space-title">Record Space by URL</div>
+        <div class="row" style="margin-top:8px;">
+          <input id="manualUrl" placeholder="https://x.com/i/spaces/..." />
+          <button class="primary" onclick="recordManualUrl()">Record</button>
+        </div>
+      </div>
+      <h3 style="margin:16px 4px 10px;font-size:15px;color:var(--muted);">Actively Recording</h3>
+      <div id="activeList"></div>
+    </section>
+
+    <section id="tab-accounts" class="tab">
+      <div class="card">
+        <div class="space-title">Add X Account to Monitor</div>
+        <div style="display:flex;flex-direction:column;gap:10px;margin-top:10px;">
+          <input id="newAccount" placeholder="@username" autocapitalize="none" autocorrect="off" />
+          <div class="row">
+            <select id="newAccountMode">
+              <option value="any">Host + Guest Appearances</option>
+              <option value="host_only">Host Only</option>
+            </select>
+            <button class="primary" style="white-space:nowrap;" onclick="addAccount()">Add</button>
+          </div>
+        </div>
+      </div>
+      <div id="accountsList"></div>
+    </section>
+
+    <section id="tab-settings" class="tab">
+
+      
+      <!-- sv-appearance-card -->
+      <div class="card" id="sv-appearance-card" style="padding:14px; margin-bottom:12px; display:flex; justify-content:space-between; align-items:center; gap:12px;">
+        <div>
+          <div style="font-size:15px; font-weight:600; margin-bottom:4px;">&#127912; Appearance</div>
+          <div style="font-size:12px; color:var(--muted);">Choose a visual theme for SpaceVault</div>
+        </div>
+        <button type="button" onclick="if(window.openAppearanceModal)window.openAppearanceModal();" style="background:var(--card2); color:var(--text); border:1px solid var(--border); border-radius:10px; padding:8px 14px; font-size:13px; font-weight:600; cursor:pointer; white-space:nowrap;">Open</button>
+      </div>
+      <!-- sv-backups-settings-card -->
+      <div class="card" id="sv-backups-card" style="padding:14px; margin-bottom:12px; display:flex; justify-content:space-between; align-items:center; gap:12px;">
+        <div>
+          <div style="font-size:15px; font-weight:600; margin-bottom:4px;">🗂️ Backups</div>
+          <div style="font-size:12px; color:var(--muted);">Browse, play, or manage archived recordings</div>
+        </div>
+        <button type="button" onclick="if (typeof openBackupsModal === 'function') openBackupsModal();" style="background:var(--card2); color:var(--text); border:1px solid var(--border); border-radius:10px; padding:8px 14px; font-size:13px; font-weight:600; cursor:pointer; white-space:nowrap;">Open</button>
+      </div>
+      <div class="card">
+        <div class="space-title">iPhone 17 Pro Max Push Alerts</div>
+        <p class="meta" style="margin:6px 0 12px;">
+          Add SpaceVault to your Home Screen in Safari first, open it from the icon, then enable push alerts below.
+        </p>
+        <div class="row">
+          <button class="primary" onclick="enablePush()">Enable Push Notifications</button>
+          <button onclick="testPush()">Send Test</button>
+        </div>
+        <div id="pushStatus" class="meta" style="margin-top:10px;"></div>
+      </div>
+
+      <div class="card">
+        <div class="space-title">System & Crawler Logs</div>
+        <div id="sysInfo" class="meta" style="margin:8px 0 10px;"></div>
+        <pre id="logsBox" class="logs">Loading logs...</pre>
+      </div>
+    </section>
+  </main>
+
+  <div id="miniPlayer">
+    <span id="miniTitle" class="mini-title" onclick="expandPlayer()">Playing</span>
+    <button id="miniToggle" onclick="togglePlay()">⏯</button>
+    <button onclick="closePlayer()">✕</button>
+  </div>
+
+  <nav class="bottom">
+    <button class="active" data-tab="library" onclick="switchTab('library')">🎙️<span>Library</span></button>
+    <button data-tab="live" onclick="switchTab('live')">🔴<span>Live</span><span id="liveBadge" class="badge">0</span></button>
+    <button data-tab="accounts" onclick="switchTab('accounts')">👤<span>Accounts</span></button>
+    <button data-tab="settings" onclick="switchTab('settings')">⚙️<span>Settings</span></button>
+  </nav>
+
+  <div id="playerSheet">
+    <div class="player-head">
+      <button class="small" onclick="minimizePlayer()">⌄ Minimize</button>
+      <button class="small" onclick="closePlayer()">↓ Close</button>
+      
+    <div class="avatar-pill" id="headerHostPill" title="Space host">
+        <img id="playerHostAvatar" class="avatar-img" alt="Host avatar" />
+        <span id="playerHostFallback" class="avatar-fallback" style="display:none;">H</span>
+        <span id="playerHostBadge">@host</span>
+      </div>
+      <button class="small danger" onclick="deleteCurrentSpace()">Delete</button>
+    </div>
+    <div class="player-body">
+      <h2 id="playerTitle" style="margin:6px 0 4px;font-size:19px;"></h2>
+
+      <div class="now-speaking">
+        <div class="label">Now Speaking</div>
+        <div class="now-speaking-row">
+          <img id="activeSpeakerAvatar" class="now-speaking-avatar" alt="Active speaker avatar" style="display:none;" />
+          <span id="activeSpeakerFallback" class="now-speaking-fallback" style="display:none;">S</span>
+          <span id="activeSpeakerHandle">—</span>
+        </div>
+        <div id="speakerName" class="name">—</div>
+        <div id="speakerHandle" class="handle"></div>
+        <div id="speakerQuote" class="quote"></div>
+      </div>
+<div id="speakerChips" class="speaker-chips"></div>
+
+      <audio id="audioEl" preload="metadata" playsinline></audio>
+      <input id="seekBar" type="range" min="0" max="100" value="0" step="1" />
+      <div class="between meta" style="margin-top:4px;">
+        <span id="curTime">00:00</span>
+        <span id="remTime">-00:00</span>
+      </div>
+
+      <div class="controls">
+        <button class="skip-btn" onclick="skip(-15)">-15s</button>
+        <button id="playPauseBtn" class="play-btn" onclick="togglePlay()">▶</button>
+        <button class="skip-btn" onclick="skip(30)">+30s</button>
+        <button id="speedBtn" class="small" onclick="cycleSpeed()">1.0x</button>
+      </div>
+
+      <div class="between" style="margin-top:16px;">
+        <strong style="font-size:15px;">AI Catch-Up Summary</strong>
+        <button class="small" id="summarizeBtn" onclick="requestSummary()">Generate / Refresh</button>
+      </div>
+      <div id="summaryBox" class="summary-box">No summary generated yet.</div>
+
+      <div style="margin-top:16px;">
+        <strong style="font-size:15px;">Transcript (Tap to Jump)</strong>
+        <input id="transcriptSearch" placeholder="Search speaker or keyword..." style="margin-top:8px;" oninput="renderTranscript()" />
+        <div id="transcriptList" class="transcript-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+
+  <!-- sv-theme-switcher -->
+  
+  
+  
+
+
+
+
+<div id="svAppearanceModal" style="display:none;position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,0.72);align-items:center;justify-content:center;padding:16px;"><div style="width:100%;max-width:360px;background:#111827;color:#f3f4f6;border:1px solid #374151;border-radius:16px;overflow:hidden;box-shadow:0 20px 50px rgba(0,0,0,0.5);"><div style="display:flex;justify-content:space-between;align-items:center;padding:14px 16px;border-bottom:1px solid #1f2937;"><strong style="font-size:16px;">&#127912; Appearance</strong><button type="button" onclick="document.getElementById('svAppearanceModal').style.display='none';" style="background:#1f2937;color:#e5e7eb;border:1px solid #374151;border-radius:8px;padding:6px 10px;font-size:12px;cursor:pointer;">Close</button></div><div style="padding:14px 16px;display:grid;gap:10px;"><button type="button" class="sv-theme-opt" data-theme="classic" style="justify-content:flex-start;padding:12px;"><span class="sv-swatch" style="background:#8b5cf6"></span>Classic v1.0</button><button type="button" class="sv-theme-opt" data-theme="purple-glass" style="justify-content:flex-start;padding:12px;"><span class="sv-swatch" style="background:linear-gradient(135deg,#9b6dff,#c084fc)"></span>Purple Glass</button><button type="button" class="sv-theme-opt" data-theme="emerald" style="justify-content:flex-start;padding:12px;"><span class="sv-swatch" style="background:#1db954"></span>Emerald Dark</button><button type="button" class="sv-theme-opt" data-theme="ios-blue" style="justify-content:flex-start;padding:12px;"><span class="sv-swatch" style="background:#38bdf8"></span>iOS Slate Blue</button></div></div></div>
+<script>(function(){var K="spacevault_theme";function apply(t){if(!t||t==="classic"){document.body.removeAttribute("data-sv-theme");t="classic";}else{document.body.setAttribute("data-sv-theme",t);}var bs=document.querySelectorAll("#svAppearanceModal .sv-theme-opt");bs.forEach(function(b){b.classList.toggle("active",b.getAttribute("data-theme")===t);});try{localStorage.setItem(K,t);}catch(e){}}window.openAppearanceModal=function(){var m=document.getElementById("svAppearanceModal");if(m){m.style.display="flex";apply(localStorage.getItem(K)||"classic");}};document.addEventListener("click",function(e){var b=e.target.closest("#svAppearanceModal .sv-theme-opt");if(b){apply(b.getAttribute("data-theme"));return;}var m=document.getElementById("svAppearanceModal");if(e.target===m)m.style.display="none";});apply(localStorage.getItem(K)||"classic");})();</script>
+<script>(function(){document.addEventListener('click',function(e){const btn=e.target.closest('[data-tab="library"]');if(!btn)return;if(typeof svRenderLibraryBadge==='function')svRenderLibraryBadge(0);fetch('/api/library').then((r)=>r.ok?r.json():null).then((d)=>{if(d&&typeof svGetLibraryIds==='function')localStorage.setItem('spacevault_seen_library_ids',JSON.stringify(svGetLibraryIds(d)));}).catch(()=>{});});})();</script>
+</body>
+</html>

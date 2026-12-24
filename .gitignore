@@ -1,0 +1,43 @@
+# Environment & secrets
+.env
+.env.*
+!.env.example
+*cookies*.json
+*cookies*.txt
+*.pem
+*.key
+
+# Node & logs
+node_modules/
+npm-debug.log*
+*.log
+
+# SpaceVault runtime data & media
+data/
+recordings/
+downloads/
+backups/
+state.json
+*.mp3
+*.m4a
+*.aac
+*.wav
+*.jsonl
+
+# Archives & backups
+*.tar.gz
+*.tgz
+*.zip
+
+# macOS / Editor clutter
+.DS_Store
+.vscode/
+.idea/
+
+# Backup / patch snapshots
+*.bak
+*.bak.*
+*.pre-*
+*.v1.0
+PROJECT_STATE.md
+patch_*.js
