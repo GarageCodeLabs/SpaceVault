@@ -1,3 +1,10 @@
+process.on('unhandledRejection', (err) => {
+  console.error('[fatal] Unhandled promise rejection:', err && err.stack ? err.stack : err);
+});
+process.on('uncaughtException', (err) => {
+  console.error('[fatal] Uncaught exception:', err && err.stack ? err.stack : err);
+});
+
 const { postJsonWithTimeout } = require("./ai_http");
 const express = require('express');
 const fs = require('fs');
@@ -60,7 +67,7 @@ function initVapid() {
     keys = webpush.generateVAPIDKeys();
     fs.writeFileSync(VAPID_FILE, JSON.stringify(keys, null, 2));
   }
-  webpush.setVapidDetails(process.env.VAPID_EMAIL || 'mailto:admin@example.com', keys.publicKey, keys.privateKey);
+  webpush.setVapidDetails('mailto:alerts@spacevault.local', keys.publicKey, keys.privateKey);
   return keys;
 }
 const vapidKeys = initVapid();
@@ -103,6 +110,19 @@ const activeRecordings = new Map();
 const manualProcs = new Map();
 
 function upsertActiveRecording(spaceId, patch = {}) {
+  // Collapse 13- vs 14-char Space ID variants into the same existing key
+  let key = spaceId;
+  if (!activeRecordings.has(key) && typeof key === "string" && key.length >= 12) {
+    for (const k of activeRecordings.keys()) {
+      if (k.startsWith(key) || key.startsWith(k)) {
+        key = k;
+        break;
+      }
+    }
+  }
+  spaceId = key;
+  // Don't let generic placeholders overwrite real metadata
+  if (patch.hostHandle === "unknown") delete patch.hostHandle;
   const existing = activeRecordings.get(spaceId) || {
     id: spaceId,
     hostHandle: patch.hostHandle || 'unknown',
@@ -114,8 +134,12 @@ function upsertActiveRecording(spaceId, patch = {}) {
     bytes: 0,
     notified: false
   };
-
-  const updated = { ...existing, ...patch, lastSeenAt: Date.now() };
+  const normAvatar = (u) => typeof u === "string" && u.startsWith("http")
+    ? u.replace(/_(normal|bigger|mini)\.(jpg|jpeg|png|webp)(\?.*)?$/i, "_400x400.$2")
+    : null;
+  const patched = { ...patch };
+  if (patched.hostAvatar) patched.hostAvatar = normAvatar(patched.hostAvatar) || patched.hostAvatar;
+  const updated = { ...existing, ...patched, hostAvatar: patched.hostAvatar || existing.hostAvatar || null };
   activeRecordings.set(spaceId, updated);
 
   if (!updated.notified) {
@@ -130,29 +154,50 @@ function upsertActiveRecording(spaceId, patch = {}) {
   return updated;
 }
 
+const liveTsStalls = new Map();
 function startCrashProofCapture(spaceId, playlistUrl) {
   if (String(process.env.CRASH_PROOF_LIVE_CAPTURE).toLowerCase() === 'false') return;
   const rec = activeRecordings.get(spaceId);
   if (rec && rec.ffmpegProc) return;
+  const stallInfo = liveTsStalls.get(spaceId);
+  if (stallInfo && stallInfo.count >= 2 && Date.now() - stallInfo.lastAt < 15 * 60 * 1000) return;
 
   const tsFile = path.join(LIVE_DIR, `${spaceId}.ts`);
+  const stallSec = Number(process.env.LIVE_TS_STALL_SEC || 60);
   console.log(`[live-ts] Starting crash-proof MPEG-TS capture for ${spaceId}`);
 
-  const ff = spawn('ffmpeg', [
-    '-y',
-    '-reconnect', '1',
-    '-reconnect_streamed', '1',
-    '-reconnect_delay_max', '10',
-    '-i', playlistUrl,
-    '-c', 'copy',
-    '-f', 'mpegts',
-    tsFile
-  ], { stdio: ['ignore', 'ignore', 'pipe'] });
+  const ff = spawn('ffmpeg', ['-y', '-rw_timeout', '15000000', '-fflags', '+discardcorrupt', '-err_detect', 'ignore_err', '-i', playlistUrl, '-c', 'copy', '-avoid_negative_ts', 'make_zero', '-f', 'mpegts', tsFile], { stdio: ['ignore', 'ignore', 'pipe'] });
+
+  let lastErr = '';
+  ff.stderr.on('data', (d) => {
+    lastErr = (lastErr + d.toString()).slice(-1000);
+  });
+
+  const killTimer = setTimeout(() => {
+    let size = 0;
+    try { size = fs.existsSync(tsFile) ? fs.statSync(tsFile).size : 0; } catch (_) {}
+    if (size <= 4096) {
+      const prev = liveTsStalls.get(spaceId) || { count: 0, lastAt: 0 };
+      liveTsStalls.set(spaceId, { count: prev.count + 1, lastAt: Date.now() });
+      console.warn(`[live-ts] Stalled 0-byte capture for ${spaceId} after ${stallSec}s (stall #${prev.count + 1}); stopping ffmpeg`);
+      try { ff.kill('SIGTERM'); } catch (_) {}
+      setTimeout(() => { try { ff.kill('SIGKILL'); } catch (_) {} }, 3000);
+    }
+  }, stallSec * 1000);
 
   upsertActiveRecording(spaceId, { tsFile, ffmpegProc: ff });
 
+  ff.on('error', (err) => {
+    clearTimeout(killTimer);
+    console.error(`[live-ts] Spawn error for ${spaceId}:`, err.message);
+  });
+
   ff.on('close', async (code) => {
+    clearTimeout(killTimer);
     console.log(`[live-ts] Capture exited for ${spaceId} (code ${code})`);
+    if (code !== 0 && lastErr) {
+      console.warn(`[live-ts] Last stderr for ${spaceId}: ${lastErr.trim().split(/\r?\n/).slice(-2).join(' | ')}`);
+    }
     const cur = activeRecordings.get(spaceId);
     if (cur) cur.ffmpegProc = null;
 
@@ -170,9 +215,9 @@ function startCrashProofCapture(spaceId, playlistUrl) {
       } catch (e) {
         console.error(`[live-ts] Recovery failed for ${spaceId}:`, e.message);
       } finally {
-        activeRecordings.delete(spaceId);
+        if (code === 0) activeRecordings.delete(spaceId);
       }
-    }, 15000);
+    }, 3000);
   });
 }
 
@@ -229,25 +274,25 @@ function writeCrawlerConfig() {
 
 function inspectCrawlerLine(line) {
   pushLog(line);
-  const doneMatch = line.match(/Download completed.*?(1(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{11,14})/) || line.match(/\[SpaceDownloader@([^\]]+)\] Download completed/);
-  if (doneMatch) {
-    activeRecordings.delete(doneMatch[1]);
-  }
-  const m=line.match(/Space info \| (\{.*\})/);if(m){try{const d=JSON.parse(m[1]),p={};if(d.username)p.hostHandle=d.username;if(d.title&&d.title!=="NA")p.title=d.title;if(d.id){upsertActiveRecording(d.id,p);return;}}catch(_){}}
+  const m=line.match(/Space info \| (\{.*\})/);if(m){try{const d=JSON.parse(m[1]),p={};if(d.username)p.hostHandle=d.username;if(d.title&&d.title!=="NA")p.title=d.title;const av=d.profile_image_url_https||d.avatar||d.hostAvatar||(d.admins&&d.admins[0]&&d.admins[0].user_results&&d.admins[0].user_results.result&&d.admins[0].user_results.result.legacy&&d.admins[0].user_results.result.legacy.profile_image_url_https);if(av)p.hostAvatar=av;if(d.id){upsertActiveRecording(d.id,p);return;}}catch(_){}}
 
-  const idMatch = line.match(/\b(1(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{11,14})\b/);
+  const idMatch = line.match(/\b(1(?=[A-Za-z0-9]*[A-Z])(?=[A-Za-z0-9]*[a-z])[A-Za-z0-9]{12,13})\b/);
   const urlMatch = line.match(/https:\/\/[^\s"']+\.m3u8[^\s"']*/);
 
   if (idMatch) {
-const spaceId = idMatch[1];
-if (/live|running|found|start|download|playlist|recording|segment|hls|ts|master/i.test(line) || urlMatch) {
-  const userMatch = line.match(/@?([A-Za-z0-9_]{1,15})\s*(?:is live|started|space|:|\()/i);
-  upsertActiveRecording(spaceId, userMatch ? { hostHandle: userMatch[1] } : {});
-}
-if (urlMatch) {
-  startCrashProofCapture(spaceId, urlMatch[0]);
-}
-}
+    const spaceId = idMatch[1];
+    if (/live|running|found|start|download|playlist/i.test(line)) {
+      const userMatch = line.match(/@?([A-Za-z0-9_]{1,15})\s+(?:is live|started|space)/i);
+      upsertActiveRecording(spaceId, userMatch ? { hostHandle: userMatch[1] } : {});
+    }
+    if (urlMatch) {
+      let streamUrl = urlMatch[0];
+      if (streamUrl.includes('master_playlist.m3u8')) {
+        streamUrl = streamUrl.replace('master_playlist.m3u8', 'dynamic_playlist.m3u8?type=live');
+      }
+      startCrashProofCapture(spaceId, streamUrl);
+    }
+  }
 }
 
 function restartCrawler() {
@@ -291,7 +336,7 @@ function restartCrawler() {
 // ---------- File Ingestion & Caption / Speaker Parsing ----------
 function extractSpaceIdFromPath(filePath) {
   const base = path.basename(filePath);
-  const m = base.match(/(1(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{11,14})/);
+  const m = base.match(/(1(?=[A-Za-z0-9]*[A-Z])(?=[A-Za-z0-9]*[a-z])[A-Za-z0-9]{12,13})/);
   return m ? m[1] : path.parse(base).name.replace(/(_cc|_recovered)$/, '');
 }
 
@@ -466,8 +511,8 @@ async function generateSummary(spaceId) {
   if (!cues.length) throw new Error('No caption transcript available for this Space');
 
   let transcript = cues.map((c) => `[${formatHMS(c.startSec)}] @${c.speakerHandle}: ${c.text}`).join('\n');
-  if (transcript.length > 24000) {
-    const step = Math.ceil(cues.length / 600);
+  if (transcript.length > 200000) {
+    const step = Math.ceil(cues.length / 4000);
     transcript = cues
       .filter((_, idx) => idx % step === 0)
       .map((c) => `[${formatHMS(c.startSec)}] @${c.speakerHandle}: ${c.text}`)
@@ -531,6 +576,7 @@ function startWatcher() {
 
 // ---------- Express API ----------
 const app = express();
+app.disable('x-powered-by');
 app.use(express.json({ limit: '2mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 
@@ -549,25 +595,130 @@ app.post('/api/hooks/discord', (req, res) => {
   res.status(204).end();
 });
 
-app.delete('/api/active/:id', (req, res) => {
-  const id = String(req.params.id || '').trim();
-  const existed = activeRecordings.delete(id);
-  res.json({ ok: true, id, deleted: existed, remaining: activeRecordings.size });
-});
+app.post('/api/record/stop', express.json(), (req, res) => {
+  const rawId = (req.body && (req.body.spaceId || req.body.id) || "").trim();
+  if (!rawId) return res.status(400).json({ error: "Missing spaceId" });
 
-app.get('/api/status', (_req, res) => {
-  const now = Date.now();
-  for (const [id, r] of activeRecordings.entries()) {
-    let bytes = r.bytes || 0;
-    if (r.tsFile && fs.existsSync(r.tsFile)) {
-      bytes = fs.statSync(r.tsFile).size;
-    }
-    const idleMs = now - (r.lastSeenAt || r.startedAt || now);
-    const hasLiveFfmpeg = Boolean(r.ffmpegProc && typeof r.ffmpegProc.kill === "function" && !r.ffmpegProc.killed && r.ffmpegProc.exitCode === null);
-    if ((bytes === 0 && idleMs > 15 * 60 * 1000 && !hasLiveFfmpeg) || (bytes === 0 && idleMs > 60 * 60 * 1000)) {
-      activeRecordings.delete(id);
+  let key = rawId;
+  if (!activeRecordings.has(key) && key.length >= 12) {
+    for (const k of activeRecordings.keys()) {
+      if (k.startsWith(key) || key.startsWith(k)) {
+        key = k;
+        break;
+      }
     }
   }
+
+  const rec = activeRecordings.get(key);
+  let stopped = false;
+
+  const mProc = manualProcs.get(key);
+  if (mProc && typeof mProc.kill === "function") {
+    try { mProc.kill("SIGTERM"); stopped = true; } catch (_) {}
+    manualProcs.delete(key);
+  }
+  if (rec) {
+    // Preserve live metadata before deleting so _recovered.m4a ingest keeps it
+    if (rec.hostHandle && rec.hostHandle !== "manual" && rec.hostHandle !== "unknown") {
+      const cur = state.spaces[key] || {
+        id: key,
+        title: rec.title || `X Space (${key})`,
+        hostName: rec.hostHandle,
+        hostHandle: rec.hostHandle,
+        audioFile: null,
+        captionFile: null,
+        metaFile: null,
+        startedAt: rec.startedAt || Date.now(),
+        duration: 0,
+        speakers: [],
+        progress: 0,
+        playbackRate: 1,
+        summary: null,
+        createdAt: Date.now()
+      };
+      if (cur.hostHandle === "unknown") cur.hostHandle = rec.hostHandle;
+      if (cur.hostName === "Unknown Host") cur.hostName = rec.hostHandle;
+      if (rec.title && !rec.title.startsWith("Manual Capture (") && cur.title.startsWith("X Space (")) {
+        cur.title = rec.title;
+      }
+      if (rec.hostAvatar && !cur.hostAvatar) cur.hostAvatar = rec.hostAvatar;
+      state.spaces[key] = cur;
+      saveState();
+    }
+    for (const p of [rec.proc, rec.ffmpegProc]) {
+      if (p && typeof p.kill === "function") {
+        try { p.kill("SIGTERM"); stopped = true; } catch (_) {}
+      }
+    }
+    stopLiveHls(key);
+    activeRecordings.delete(key);
+  }
+
+  // Fallback: kill any orphaned twspace-crawler/ffmpeg referencing this spaceId prefix
+  try {
+    const { execFileSync } = require("child_process");
+    const safePrefix = key.replace(/[^A-Za-z0-9]/g, "").slice(0, 13);
+    if (safePrefix.length >= 12) {
+      execFileSync("pkill", ["-TERM", "-f", safePrefix], { stdio: "ignore" });
+      stopped = true;
+    }
+  } catch (_) {}
+
+  return res.json({ ok: true, spaceId: key, stopped });
+});
+
+let diskCache = { ts: 0, value: null };
+async function getDiskStatus(targetPath = '/app/data') {
+  const now = Date.now();
+  if (diskCache.value && now - diskCache.ts < 60000) return diskCache.value;
+  try {
+    const st = await fs.promises.statfs(targetPath);
+    const blockSize = Number(st.bsize || 0);
+    const totalBytes = Number(st.blocks || 0) * blockSize;
+    const freeBytes = Number(st.bavail ?? st.bfree ?? 0) * blockSize;
+    const usedBytes = Math.max(0, totalBytes - freeBytes);
+    const usedPct = totalBytes > 0 ? Math.round((usedBytes / totalBytes) * 1000) / 10 : 0;
+    const value = { mount: targetPath, totalBytes, freeBytes, usedBytes, usedPct };
+    diskCache = { ts: now, value };
+    return value;
+  } catch {
+    return diskCache.value || null;
+  }
+}
+
+const ZERO_BYTE_GRACE_MS = 180000;
+const MAX_ZERO_BYTE_STALLS = 3;
+
+function evictStalledZeroByteRecordings(now = Date.now()) {
+  for (const [key, r] of activeRecordings.entries()) {
+    if (!r) continue;
+    let bytes = r.bytes || 0;
+    if (r.tsFile && fs.existsSync(r.tsFile)) {
+      try {
+        bytes = fs.statSync(r.tsFile).size;
+      } catch {}
+    }
+    if (bytes > 0) {
+      r.zeroByteStalls = 0;
+      r.lastNonZeroAt = now;
+      continue;
+    }
+    const startedAt = r.startedAt || now;
+    if (now - startedAt < ZERO_BYTE_GRACE_MS) continue;
+
+    r.zeroByteStalls = (r.zeroByteStalls || 0) + 1;
+    if (r.zeroByteStalls >= MAX_ZERO_BYTE_STALLS) {
+      try {
+        if (r.proc && !r.proc.killed) r.proc.kill('SIGTERM');
+      } catch {}
+      console.log(`[SpaceVault] Evicted stalled 0-byte recording ${key} (${r.hostHandle || 'unknown'}) after ${r.zeroByteStalls} checks`);
+      activeRecordings.delete(key);
+    }
+  }
+}
+
+app.get('/api/status', async (_req, res) => {
+  evictStalledZeroByteRecordings();
   const active = [...activeRecordings.values()].map((r) => {
     let bytes = r.bytes || 0;
     if (r.tsFile && fs.existsSync(r.tsFile)) {
@@ -576,6 +727,7 @@ app.get('/api/status', (_req, res) => {
     return {
       id: r.id,
       hostHandle: r.hostHandle,
+        hostAvatar: r.hostAvatar || null,
       title: r.title,
       startedAt: r.startedAt,
       elapsedSec: Math.floor((Date.now() - r.startedAt) / 1000),
@@ -583,11 +735,13 @@ app.get('/api/status', (_req, res) => {
     };
   });
 
+  const disk = await getDiskStatus('/app/data');
   res.json({
     crawlerRunning: Boolean(crawlerProc),
     hasCookies: Boolean(process.env.TWITTER_AUTH_TOKEN && process.env.TWITTER_CSRF_TOKEN),
     aiConfigured: Boolean(process.env.AI_API_URL),
     aiModel: process.env.AI_MODEL || null,
+    disk,
     activeRecordings: active,
     logs: crawlerLogs.slice(-30)
   });
@@ -626,28 +780,173 @@ app.delete('/api/accounts/:username', (req, res) => {
   res.json(state.accounts);
 });
 
-app.post('/api/record', (req, res) => {
-  const url = String(req.body.url || '').trim();
-  const match = url.match(/https:\/\/(?:x|twitter)\.com\/i\/spaces\/(1(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{11,14})/);
-  if (!match) return res.status(400).json({ error: 'Paste a valid https://x.com/i/spaces/... URL' });
+let cachedTweetQueryId = null;
 
-  const spaceId = match[1];
-  if (manualProcs.has(spaceId)) return res.json({ ok: true, spaceId, status: 'already_recording' });
+async function getTweetQueryId() {
+  if (cachedTweetQueryId) return cachedTweetQueryId;
+  try {
+    const html = await (await fetch("https://x.com", {
+      headers: { "user-agent": "Mozilla/5.0" }
+    })).text();
+    const scripts = [...new Set(html.match(/https:\/\/abs\.twimg\.com\/responsive-web\/client-web\/main\.[A-Za-z0-9]+\.js/g) || [])];
+    for (const sUrl of scripts.slice(0, 3)) {
+      const js = await (await fetch(sUrl)).text();
+      const m = js.match(/queryId:"([A-Za-z0-9_-]{20,})",operationName:"TweetResultByRestId"/);
+      if (m) {
+        cachedTweetQueryId = m[1];
+        return cachedTweetQueryId;
+      }
+    }
+  } catch (_) {}
+  return null;
+}
 
-  upsertActiveRecording(spaceId, { hostHandle: 'manual', title: `Manual Capture (${spaceId})` });
+async function resolveSpaceUrl(rawUrl) {
+  const direct = rawUrl.match(/https?:\/\/(?:x|twitter)\.com\/i\/spaces\/(1(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{11,14})/);
+  if (direct) return { spaceId: direct[1], spaceUrl: direct[0].replace(/^http:/, "https:") };
 
-  const proc = spawn('twspace-crawler', ['--space-url', match[0]], {
+  const statusMatch = rawUrl.match(/https?:\/\/(?:x|twitter)\.com\/([^/]+)\/status\/(\d+)/);
+  if (!statusMatch) return null;
+  const [, handle, tweetId] = statusMatch;
+
+  // 1) Cookie-authenticated X GraphQL (auto-discovers current queryId)
+  const authToken = process.env.TWITTER_AUTH_TOKEN;
+  const csrfToken = process.env.TWITTER_CSRF_TOKEN;
+  if (authToken && csrfToken) {
+    try {
+      const queryId = await getTweetQueryId();
+      if (queryId) {
+        const variables = encodeURIComponent(JSON.stringify({
+          tweetId,
+          withCommunity: false,
+          includePromotedContent: false,
+          withVoice: true
+        }));
+        const features = encodeURIComponent(JSON.stringify({
+          creator_subscriptions_tweet_preview_api_enabled: true,
+          responsive_web_graphql_exclude_directive_enabled: true,
+          verified_phone_label_enabled: false,
+          responsive_web_graphql_skip_user_profile_image_extensions_enabled: false,
+          responsive_web_graphql_timeline_navigation_enabled: true,
+          tweet_with_visibility_results_prefer_gql_limited_actions_policy_enabled: true,
+          longform_notetweets_consumption_enabled: true
+        }));
+        const r = await fetch(`https://x.com/i/api/graphql/${queryId}/TweetResultByRestId?variables=${variables}&features=${features}`, {
+          headers: {
+            "authorization": "Bearer AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA",
+            "x-csrf-token": csrfToken,
+            "cookie": `auth_token=${authToken}; ct0=${csrfToken}`,
+            "user-agent": "Mozilla/5.0"
+          }
+        });
+        if (r.status === 404) cachedTweetQueryId = null;
+        if (r.ok) {
+          const text = await r.text();
+          const spMatch =
+            text.match(/https:\/\/(?:x|twitter)\.com\/i\/spaces\/(1[A-Za-z0-9]{10,15})/) ||
+            text.match(/"broadcast_id":"(1[A-Za-z0-9]{10,15})"/) ||
+            text.match(/"id":"(1[A-Za-z0-9]{10,15})"/);
+          if (spMatch) {
+            const avatarMatch = text.match(/"profile_image_url_https":"([^"]+)"/);
+            return {
+              spaceId: spMatch[1],
+              spaceUrl: `https://x.com/i/spaces/${spMatch[1]}`,
+              hostHandle: handle || "manual",
+              hostAvatar: avatarMatch ? avatarMatch[1].replace(/\\\//g, "/") : null
+            };
+          }
+        }
+      }
+    } catch (_) {}
+  }
+
+  // 2) Fallback: public fxtwitter API (exposes expanded card URLs without auth)
+  try {
+    const r = await fetch(`https://api.fxtwitter.com/${encodeURIComponent(handle)}/status/${tweetId}`, {
+      headers: { "user-agent": "SpaceVault/1.0" }
+    });
+    if (r.ok) {
+      const text = await r.text();
+      const spMatch = text.match(/https?:\/\/(?:x|twitter)\.com\/i\/spaces\/(1[A-Za-z0-9]{10,15})/);
+      if (spMatch) {
+        let hostAvatar = null;
+        try { hostAvatar = JSON.parse(text)?.tweet?.author?.avatar_url || null; } catch (_) {}
+        return {
+          spaceId: spMatch[1],
+          spaceUrl: `https://x.com/i/spaces/${spMatch[1]}`,
+          hostHandle: handle || "manual",
+          hostAvatar
+        };
+      }
+    }
+  } catch (_) {}
+
+  return null;
+}
+
+app.post('/api/record', async (req, res) => {
+  const url = String(req.body.url || "").trim();
+  let resolved;
+  try {
+    resolved = await resolveSpaceUrl(url);
+  } catch (err) {
+    console.error('[record] resolveSpaceUrl failed:', err.message);
+    return res.status(502).json({ error: "Failed to resolve Space URL. Try again." });
+  }
+  if (!resolved) {
+    return res.status(400).json({ error: "Paste a valid Space URL or an X post link that contains a Space" });
+  }
+
+  const { spaceId, spaceUrl, hostHandle, hostAvatar } = resolved;
+  if (manualProcs.has(spaceId)) return res.json({ ok: true, spaceId, status: "already_recording" });
+  const maxConcurrent = Number(process.env.MAX_MANUAL_RECORDINGS || 3);
+  if (manualProcs.size >= maxConcurrent) {
+    return res.status(429).json({ error: `Max concurrent manual recordings (${maxConcurrent}) reached` });
+  }
+
+  upsertActiveRecording(spaceId, {
+    hostHandle: hostHandle || "manual",
+    title: `Manual Capture (${spaceId})`,
+    ...(hostAvatar ? { hostAvatar } : {})
+  });
+
+  const proc = spawn("twspace-crawler", ["--id", spaceId], {
     cwd: DOWNLOADS_DIR,
     env: { ...process.env }
   });
   manualProcs.set(spaceId, proc);
-  proc.stdout.on('data', (b) => b.toString().split('\n').forEach(inspectCrawlerLine));
-  proc.stderr.on('data', (b) => b.toString().split('\n').forEach(inspectCrawlerLine));
-  proc.on('close', () => manualProcs.delete(spaceId));
+  proc.on("error", (err) => {
+    console.error(`[record] Spawn error for ${spaceId}:`, err.message);
+    manualProcs.delete(spaceId);
+    activeRecordings.delete(spaceId);
+  });
+
+  const attachLineBuffer = (stream) => {
+    let buf = "";
+    stream.on("data", (b) => {
+      buf += b.toString();
+      const lines = buf.split(/\r?\n/);
+      buf = lines.pop() || "";
+      lines.forEach(inspectCrawlerLine);
+    });
+    stream.on("end", () => {
+      if (buf.trim()) inspectCrawlerLine(buf);
+      buf = "";
+    });
+  };
+  attachLineBuffer(proc.stdout);
+  attachLineBuffer(proc.stderr);
+
+  proc.on("close", () => {
+    manualProcs.delete(spaceId);
+    const cur = activeRecordings.get(spaceId);
+    if (cur && !cur.ffmpegProc) {
+      activeRecordings.delete(spaceId);
+    }
+  });
 
   res.json({ ok: true, spaceId });
 });
-
 app.get('/api/spaces', (_req, res) => {
   const list = Object.values(state.spaces)
     .filter((s) => s.audioFile && fs.existsSync(s.audioFile))
@@ -738,6 +1037,30 @@ app.delete('/api/spaces/:id', (req, res) => {
   const space = state.spaces[req.params.id];
   if (!space) return res.status(404).json({ error: 'Space not found' });
 
+  // Auto-backup Space files into /app/backups/downloads/<user>/ before deleting from Library
+  const srcFiles = [space.audioFile, space.captionFile, space.metaFile].filter(f => f && fs.existsSync(f));
+  if (space.audioFile && space.audioFile.endsWith(".m4a")) {
+    const baseNoExt = space.audioFile.slice(0, -4);
+    for (const extra of [baseNoExt + " CC.json", baseNoExt + " CC.txt"]) {
+      if (fs.existsSync(extra) && !srcFiles.includes(extra)) srcFiles.push(extra);
+    }
+  }
+  if (srcFiles.length) {
+    try {
+      const relUser = space.audioFile
+        ? path.basename(path.dirname(space.audioFile))
+        : (space.hostHandle || "unknown").replace(/^@/, "");
+      const safeUser = relUser && relUser !== "." && relUser !== "downloads" ? relUser : "unknown";
+      const dstDir = path.join(BACKUP_DOWNLOADS, safeUser);
+      fs.mkdirSync(dstDir, { recursive: true });
+      for (const f of srcFiles) {
+        fs.copyFileSync(f, path.join(dstDir, path.basename(f)));
+      }
+    } catch (err) {
+      console.error("[backup] auto-backup on delete failed:", err.message);
+    }
+  }
+
   for (const f of [space.audioFile, space.captionFile, space.metaFile, path.join(LIVE_DIR, `${space.id}.ts`)]) {
     if (f && fs.existsSync(f)) {
       try { fs.unlinkSync(f); } catch (_) {}
@@ -781,6 +1104,7 @@ app.get("/api/avatar/:handle", async (req, res) => {
   const handle = String(req.params.handle || "").replace(/[^a-zA-Z0-9_]/g, "").slice(0, 30);
   if (!handle) return res.status(400).send("Invalid handle");
   const filePath = path.join(avatarCacheDir, handle.toLowerCase() + ".jpg");
+  const missPath = path.join(avatarCacheDir, handle.toLowerCase() + ".miss");
 
   if (fs.existsSync(filePath) && fs.statSync(filePath).size > 200) {
     res.setHeader("Content-Type", "image/jpeg");
@@ -788,31 +1112,14 @@ app.get("/api/avatar/:handle", async (req, res) => {
     return fs.createReadStream(filePath).pipe(res);
   }
 
-  const sources = [];
-  try {
-    const dlDir = require("path").join(typeof DATA_DIR !== "undefined" && DATA_DIR ? DATA_DIR : "/app/data", "downloads");
-    const target = handle.toLowerCase();
-    const walk = (dir) => {
-      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-        const full = require("path").join(dir, entry.name);
-        if (entry.isDirectory()) { const r = walk(full); if (r) return r; }
-        else if (entry.name.endsWith(".json")) {
-          const txt = fs.readFileSync(full, "utf8");
-          if (txt.toLowerCase().includes(target)) {
-            const esc = target.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); const re = new RegExp(esc + "[\\s\\S]{0,1200}?(https://pbs\\.twimg\\.com/[^\"\\s]+)", "i");
-            const m = txt.match(re);
-            if (m && m[1]) return m[1].replace("_normal.", "_400x400.");
-          }
-        }
-      }
-      return null;
-    };
-    if (fs.existsSync(dlDir)) { const u = walk(dlDir); if (u) sources.push(u); }
-  } catch (_) {}
-  sources.push("https://unavatar.io/x/" + handle, "https://unavatar.io/twitter/" + handle);
+  const isNegCached = fs.existsSync(missPath) && (Date.now() - fs.statSync(missPath).mtimeMs < 86400000);
+  const sources = isNegCached ? [] : [
+    "https://unavatar.io/x/" + handle
+  ];
+
   for (const url of sources) {
     try {
-      const r = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(3000) });
+      const headers = (url.includes("unavatar.io") && process.env.UNAVATAR_API_KEY) ? { "x-api-key": process.env.UNAVATAR_API_KEY } : {}; const r = await fetch(url, { redirect: "follow", headers, signal: AbortSignal.timeout(8000) });
       if (!r.ok) continue;
       const buf = Buffer.from(await r.arrayBuffer());
       if (buf.length < 200) continue;
@@ -823,6 +1130,10 @@ app.get("/api/avatar/:handle", async (req, res) => {
     } catch (_) {}
   }
 
+  if (!isNegCached) {
+    try { fs.writeFileSync(missPath, ""); } catch (_) {}
+  }
+
   // SV_AVATAR_FALLBACK
   const initials = (handle.slice(0, 2) || "SV").toUpperCase();
   const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="#1f2937"/><text x="128" y="148" text-anchor="middle" fill="#e5e7eb" font-family="sans-serif" font-size="88" font-weight="700">' + initials + '</text></svg>';
@@ -831,6 +1142,78 @@ app.get("/api/avatar/:handle", async (req, res) => {
   return res.send(svg);
 });
 
+
+
+// === Live Time-Shifted HLS Playback ===
+const liveHlsProcs = new Map();
+const LIVE_HLS_ROOT = "/tmp/spacevault_hls";
+
+function stopLiveHls(spaceId) {
+  const entry = liveHlsProcs.get(spaceId);
+  if (entry) {
+    try { entry.tail && entry.tail.kill("SIGTERM"); } catch (_) {}
+    try { entry.ff && entry.ff.kill("SIGTERM"); } catch (_) {}
+    liveHlsProcs.delete(spaceId);
+  }
+}
+
+app.get("/api/live/:spaceId/playlist.m3u8", (req, res) => {
+  const spaceId = String(req.params.spaceId || "").replace(/[^A-Za-z0-9_-]/g, "");
+  if (!spaceId) return res.status(400).end();
+  const tsFile = path.join("/app/data/live", `${spaceId}.ts`);
+  if (!fs.existsSync(tsFile)) return res.status(404).json({ error: "Live recording not found" });
+
+  const outDir = path.join(LIVE_HLS_ROOT, spaceId);
+  const playlist = path.join(outDir, "playlist.m3u8");
+  fs.mkdirSync(outDir, { recursive: true });
+
+  if (!liveHlsProcs.has(spaceId)) {
+    stopLiveHls(spaceId);
+    const tail = spawn("tail", ["-c", "+1", "-f", tsFile], { stdio: ["ignore", "pipe", "ignore"] });
+    const ff = spawn("ffmpeg", [
+      "-y",
+      "-i", "pipe:0",
+      "-c", "copy",
+      "-f", "hls",
+      "-hls_time", "4",
+      "-hls_list_size", "0",
+      "-hls_playlist_type", "event",
+      "-hls_flags", "omit_endlist",
+      "-hls_segment_filename", path.join(outDir, "seg_%05d.ts"),
+      playlist
+    ], { stdio: ["pipe", "ignore", "ignore"] });
+    tail.stdout.pipe(ff.stdin);
+    tail.on("error", () => stopLiveHls(spaceId));
+    ff.stdin.on("error", () => stopLiveHls(spaceId));
+    ff.on("close", () => stopLiveHls(spaceId));
+    ff.on("error", () => stopLiveHls(spaceId));
+    liveHlsProcs.set(spaceId, { tail, ff });
+  }
+
+  let tries = 0;
+  const wait = () => {
+    if (fs.existsSync(playlist) && fs.statSync(playlist).size > 0) {
+      res.setHeader("Content-Type", "application/vnd.apple.mpegurl");
+      res.setHeader("Cache-Control", "no-store");
+      return res.sendFile(playlist);
+    }
+    if (++tries > 25) return res.status(504).json({ error: "HLS stream still initializing" });
+    setTimeout(wait, 200);
+  };
+  wait();
+});
+
+app.get("/api/live/:spaceId/:seg", (req, res) => {
+  const spaceId = String(req.params.spaceId || "").replace(/[^A-Za-z0-9_-]/g, "");
+  const seg = String(req.params.seg || "").replace(/[^A-Za-z0-9_.-]/g, "");
+  if (!spaceId || !seg.endsWith(".ts")) return res.status(400).end();
+  const segPath = path.join(LIVE_HLS_ROOT, spaceId, seg);
+  if (!fs.existsSync(segPath)) return res.status(404).end();
+  res.setHeader("Content-Type", "video/mp2t");
+  res.setHeader("Cache-Control", "public, max-age=3600");
+  return res.sendFile(segPath);
+});
+// === End Live Time-Shifted HLS Playback ===
 
 // === SpaceVault Backups Manager API ===
 const BACKUP_ROOT = "/app/backups";
@@ -857,26 +1240,58 @@ function listBackupM4aFiles() {
       const hasTxt = _fs.existsSync(_path.join(udir, base + " CC.txt"));
       const liveExists = _fs.existsSync(_path.join(LIVE_DOWNLOADS, user, f));
       const idMatch = f.match(/\(([A-Za-z0-9_-]+)\)\.m4a$/);
+      const sid = idMatch ? idMatch[1] : base;
+      let recordedAt = null;
+      if (typeof state !== "undefined" && state.spaces && state.spaces[sid]) {
+        recordedAt = state.spaces[sid].startedAt || state.spaces[sid].createdAt || null;
+      }
+      if (!recordedAt) {
+        const dm2 = f.match(/\[[^\]]+\]\[(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})\]/);
+        const dm = f.match(/\[[^\]]+\]\[(\d{4})-?(\d{2})-?(\d{2})(?:[_T-]?(\d{2})(\d{2})(\d{2})?)?\]/);
+        if (dm2) {
+          const y = 2000 + Number(dm2[1]), mo = Number(dm2[2]) - 1, d = Number(dm2[3]);
+          const hh = Number(dm2[4] || 0), mm = Number(dm2[5] || 0);
+          const dt = new Date(Date.UTC(y, mo, d, hh, mm, 0));
+          if (!isNaN(dt.getTime())) recordedAt = dt.getTime();
+        } else if (dm) {
+          const y = Number(dm[1]), mo = Number(dm[2]) - 1, d = Number(dm[3]);
+          const hh = Number(dm[4] || 0), mm = Number(dm[5] || 0), ss = Number(dm[6] || 0);
+          const dt = new Date(Date.UTC(y, mo, d, hh, mm, ss));
+          if (!isNaN(dt.getTime())) recordedAt = dt.getTime();
+        }
+      }
       out.push({
-        id: idMatch ? idMatch[1] : base,
+        id: sid,
         user,
         file: f,
         base,
         sizeBytes: st.size,
         mtimeMs: st.mtimeMs,
+        recordedAt: recordedAt || st.mtimeMs,
         hasJson,
         hasTxt,
         liveExists
       });
     }
   }
-  out.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  out.sort((a, b) => (b.recordedAt || b.mtimeMs) - (a.recordedAt || a.mtimeMs));
   return out;
 }
 
+
+const BACKUP_AVATARS = require("path").join(BACKUP_ROOT, "avatars");
+app.get("/api/backups/avatar/:user", (req, res) => {
+  const user = String(req.params.user || "").replace(/[^A-Za-z0-9_]/g, "");
+  if (!user) return res.status(400).end();
+  return res.redirect(302, `/api/avatar/${encodeURIComponent(user)}`);
+});
 app.get("/api/backups", (req, res) => {
   try {
-    res.json({ ok: true, items: listBackupM4aFiles() });
+    const items = listBackupM4aFiles().map((it) => ({
+      ...it,
+      avatarUrl: `/api/backups/avatar/${encodeURIComponent(it.user)}`
+    }));
+    res.json({ ok: true, items });
   } catch (e) {
     res.status(500).json({ ok: false, error: String(e.message || e) });
   }
@@ -887,7 +1302,7 @@ app.post("/api/backups/restore", (req, res) => {
   const _path = require("path");
   try {
     const { user, base } = req.body || {};
-    if (!user || !base || user.includes("..") || base.includes("..") || user.includes("/")) {
+    if (typeof user !== "string" || typeof base !== "string" || !user || !base || user.includes("..") || base.includes("..") || /[\/\\\0]/.test(user) || /[\/\\\0]/.test(base)) {
       return res.status(400).json({ ok: false, error: "Invalid backup reference" });
     }
     const srcDir = _path.join(BACKUP_DOWNLOADS, user);
@@ -915,7 +1330,7 @@ app.delete("/api/backups/one", (req, res) => {
   const _path = require("path");
   try {
     const { user, base } = req.body || {};
-    if (!user || !base || user.includes("..") || base.includes("..") || user.includes("/")) {
+    if (typeof user !== "string" || typeof base !== "string" || !user || !base || user.includes("..") || base.includes("..") || /[\/\\\0]/.test(user) || /[\/\\\0]/.test(base)) {
       return res.status(400).json({ ok: false, error: "Invalid backup reference" });
     }
     const srcDir = _path.join(BACKUP_DOWNLOADS, user);

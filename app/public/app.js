@@ -59,9 +59,9 @@ function switchTab(name) {
 }
 
 async function loadLibrary() {
-  try{const r=await fetch('/api/library');if(r.ok)svSyncLibraryBadge(await r.clone().json());}catch(e){}
   const res = await fetch('/api/spaces');
   const spaces = await res.json();
+  try { svSyncLibraryBadge(spaces); } catch (_) {}
   const container = document.getElementById('libraryList');
 
   if (!spaces.length) {
@@ -112,20 +112,53 @@ async function loadStatus() {
     badge.style.display = 'none';
   }
 
+  if (st.disk && typeof st.disk.freeBytes === 'number') {
+    const freeGb = (st.disk.freeBytes / (1024 ** 3)).toFixed(1);
+    const pct = Number(st.disk.usedPct || 0);
+    const tone = pct >= 85
+      ? 'background:#7f1d1d;color:#fecaca;border-color:#991b1b;'
+      : pct >= 75
+        ? 'background:#78350f;color:#fde68a;border-color:#b45309;'
+        : 'background:#14532d;color:#bbf7d0;border-color:#166534;';
+    let diskEl = document.getElementById('diskPill');
+    if (!diskEl && pill && pill.parentElement) {
+      diskEl = document.createElement('span');
+      diskEl.id = 'diskPill';
+      diskEl.style.cssText = 'display:inline-flex;align-items:center;border:1px solid;border-radius:999px;padding:3px 9px;font-size:11px;font-weight:600;margin-left:6px;';
+      pill.insertAdjacentElement('afterend', diskEl);
+    }
+    if (diskEl) {
+      diskEl.style.background = pct >= 85 ? '#7f1d1d' : pct >= 75 ? '#78350f' : '#14532d';
+      diskEl.style.color = pct >= 85 ? '#fecaca' : pct >= 75 ? '#fde68a' : '#bbf7d0';
+      diskEl.style.borderColor = pct >= 85 ? '#991b1b' : pct >= 75 ? '#b45309' : '#166534';
+      diskEl.title = `Disk ${st.disk.mount || '/app/data'}: ${pct}% used`;
+      diskEl.textContent = `Disk: ${freeGb} GB free (${pct}%)`;
+    }
+  }
+
   const activeList = document.getElementById('activeList');
   if (!count) {
     activeList.innerHTML = '<div class="empty">No monitored accounts are live right now.</div>';
   } else {
     activeList.innerHTML = st.activeRecordings.map((r) => `
       <div class="card">
-        <div class="between">
-          <div class="space-title">${escapeHtml(r.title)}</div>
-          <span class="pill"><span class="dot live"></span>LIVE</span>
+        <div class="between" style="align-items:flex-start;gap:10px;">
+          <div class="space-title" style="min-width:0;flex:1;">${escapeHtml(r.title)}</div>
+          <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+            <span class="pill"><span class="dot live"></span>LIVE</span>
+            ${Number(r.crashProofBytes || 0) > 0
+              ? `<button type="button" onclick="window.playLiveSpace('${escapeHtml(r.spaceId || r.id || '')}', '${escapeHtml((r.title || 'Live Space').replace(/'/g, ''))}', '${escapeHtml(r.hostHandle || '')}', ${r.startedAt || (Date.now() - (r.elapsedSec || 0) * 1000)})" style="background:#065f46;color:#d1fae5;border:1px solid #047857;border-radius:999px;padding:4px 10px;font-size:11px;font-weight:600;cursor:pointer;">Listen</button>`
+              : `<button type="button" disabled title="No captured audio yet" style="background:#1f2937;color:#9ca3af;border:1px solid #374151;border-radius:999px;padding:4px 10px;font-size:11px;font-weight:600;cursor:not-allowed;opacity:0.75;">No audio yet</button>`}
+            <button type="button" onclick="window.stopLiveRecording('${escapeHtml(r.spaceId || r.id || '')}', this)" style="background:#7f1d1d;color:#fecaca;border:1px solid #991b1b;border-radius:999px;padding:4px 10px;font-size:11px;font-weight:600;cursor:pointer;">Stop</button>
+          </div>
         </div>
-        <div class="meta">
-          <span>@${escapeHtml(r.hostHandle)}</span>
-          <span>Elapsed: ${fmtTime(r.elapsedSec)}</span>
-          ${r.crashProofBytes ? `<span>Saved: ${fmtSize(r.crashProofBytes)}</span>` : ''}
+        <div class="meta" style="display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:8px;">
+          <span style="display:inline-flex;align-items:center;gap:6px;">
+            <img src="/api/avatar/${encodeURIComponent(String(r.hostHandle || "").replace(/^@/, ""))}" alt="@${escapeHtml(r.hostHandle)}" onerror="this.style.display='none';this.nextElementSibling.style.display='inline-flex';" style="width:28px;height:28px;border-radius:999px;object-fit:cover;flex-shrink:0;border:1px solid #374151;"><span style="display:none;width:28px;height:28px;border-radius:999px;align-items:center;justify-content:center;background:#1f2937;border:1px solid #374151;font-size:11px;font-weight:700;flex-shrink:0;">${escapeHtml((String(r.hostHandle || "?").replace(/^@/, ""))[0].toUpperCase())}</span>
+            <span>@${escapeHtml(r.hostHandle)}</span>
+          </span>
+          <span class="live-elapsed" data-started-at="${r.startedAt || (Date.now() - (r.elapsedSec || 0) * 1000)}">${fmtTime(r.elapsedSec)}</span>
+          ${r.crashProofBytes ? `<span>${fmtSize(r.crashProofBytes)}</span>` : `<span style="color:#9ca3af;font-size:12px;">No audio yet</span>`}
         </div>
       </div>`).join('');
   }
@@ -310,8 +343,10 @@ function cycleSpeed() {
 }
 
 function updateTimeUI() {
-  const cur = audio.currentTime || 0;
-  const dur = audio.duration || currentSpace?.duration || 0;
+  const cur = Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
+  const liveMax = window._svLiveDvrTimer ? (window._svLiveDvrMax || 0) : 0;
+  const rawDur = Number.isFinite(audio.duration) ? audio.duration : (currentSpace?.duration || 0);
+  const dur = Math.max(rawDur, liveMax, 0);
   if (!isSeeking) seekBar.value = Math.floor(cur);
   document.getElementById('curTime').textContent = fmtTime(cur);
   document.getElementById('remTime').textContent = `-${fmtTime(Math.max(0, dur - cur))}`;
@@ -753,8 +788,11 @@ async function refreshBackupsList() {
     }
     listEl.innerHTML = items.map((it) => `
       <div style="background:#1f2937;border:1px solid #374151;border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:6px;">
-        <div style="font-size:13px;font-weight:600;word-break:break-word;">${escapeHtml(it.base)}</div>
-        <div style="font-size:12px;color:#9ca3af;">@${escapeHtml(it.user)} · ${fmtBytes(it.sizeBytes)} · ${it.liveExists ? "In Library" : "Deleted from Library"}</div>
+        <div style="display:flex;align-items:center;gap:10px;">
+          <img src="${escapeHtml(it.avatarUrl || ('/api/backups/avatar/' + encodeURIComponent(it.user)))}" alt="@${escapeHtml(it.user)}" onerror="this.style.display='none'" style="width:32px;height:32px;border-radius:999px;object-fit:cover;flex-shrink:0;border:1px solid #4b5563;">
+          <div style="font-size:13px;font-weight:600;word-break:break-word;">${escapeHtml(it.base)}</div>
+        </div>
+        <div style="font-size:12px;color:#9ca3af;">@${escapeHtml(it.user)} · ${new Date(it.recordedAt || it.mtimeMs).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })} · ${fmtBytes(it.sizeBytes)} · ${it.liveExists ? "In Library" : "Deleted from Library"}</div>
         <div style="display:flex;gap:8px;margin-top:2px;">
           <button onclick="restoreOneBackup('${encodeURIComponent(it.user)}','${encodeURIComponent(it.base)}')" style="background:#065f46;color:#d1fae5;border:1px solid #047857;border-radius:7px;padding:5px 10px;font-size:12px;font-weight:600;cursor:pointer;">Restore</button>
           <button onclick="deleteOneBackup('${encodeURIComponent(it.user)}','${encodeURIComponent(it.base)}')" style="background:#7f1d1d;color:#fecaca;border:1px solid #991b1b;border-radius:7px;padding:5px 10px;font-size:12px;font-weight:600;cursor:pointer;">Delete Backup</button>
@@ -817,3 +855,121 @@ const SV_LIB_SEEN_KEY='spacevault_seen_library_ids';
 function svGetLibraryIds(data){const list=Array.isArray(data)?data:(Array.isArray(data&&data.items)?data.items:(Array.isArray(data&&data.spaces)?data.spaces:[]));return list.map((x,i)=>String((x&&(x.id||x.space_id||x.url||x.title))||i));}
 function svRenderLibraryBadge(count){const b=document.getElementById('libraryBadge');if(!b)return;if(count>0){b.style.display='inline-block';b.textContent=count;}else{b.style.display='none';b.textContent='0';}}
 function svSyncLibraryBadge(data){try{const ids=svGetLibraryIds(data);const raw=localStorage.getItem(SV_LIB_SEEN_KEY);const tabLib=document.getElementById('tab-library');const active=tabLib&&tabLib.classList.contains('active');if(!raw){localStorage.setItem(SV_LIB_SEEN_KEY,JSON.stringify(ids));svRenderLibraryBadge(0);return;}if(active){localStorage.setItem(SV_LIB_SEEN_KEY,JSON.stringify(ids));svRenderLibraryBadge(0);return;}const seen=new Set(JSON.parse(raw));const unseen=ids.filter((id)=>!seen.has(id)).length;svRenderLibraryBadge(unseen);}catch(e){}}
+
+window.stopLiveRecording = async function(spaceId, btn) {
+  if (!spaceId) return;
+  if (btn) { btn.disabled = true; btn.textContent = "Stopping..."; }
+  try {
+    const res = await fetch("/api/record/stop", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ spaceId })
+    });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const card = btn && btn.closest ? btn.closest(".card, [data-space-id]") : null;
+    if (card) card.style.opacity = "0.4";
+    if (typeof refreshStatus === "function") setTimeout(refreshStatus, 600);
+    else if (typeof loadStatus === "function") setTimeout(loadStatus, 600);
+    else setTimeout(() => location.reload(), 600);
+    // Refresh Library tab after backend 3s remux + ingest completes
+    setTimeout(() => {
+      if (typeof loadSpaces === "function") loadSpaces();
+      else if (typeof loadLibrary === "function") loadLibrary();
+    }, 5000);
+  } catch (err) {
+    if (btn) { btn.disabled = false; btn.textContent = "Stop"; }
+    alert("Failed to stop recording: " + err.message);
+  }
+};
+
+// Smooth 1-second elapsed timer for Live tab (no extra API polling)
+if (!window._svLiveElapsedTimer) {
+  window._svLiveElapsedTimer = setInterval(() => {
+    document.querySelectorAll(".live-elapsed[data-started-at]").forEach((el) => {
+      const startedAt = Number(el.getAttribute("data-started-at"));
+      if (!Number.isFinite(startedAt) || startedAt <= 0) return;
+      const elapsedSec = Math.max(0, Math.floor((Date.now() - startedAt) / 1000));
+      el.textContent = "Elapsed: " + fmtTime(elapsedSec);
+    });
+  }, 1000);
+}
+
+
+window.playLiveSpace = function(spaceId, title, hostHandle, startedAtMs) {
+  if (!spaceId) return;
+  currentSpace = {
+    id: spaceId,
+    title: title || `Live Space (${spaceId})`,
+    hostHandle: hostHandle || "",
+    duration: 0,
+    progress: 0,
+    playbackRate: 1.0,
+    speakers: []
+  };
+  currentTranscript = [];
+  const tEl = document.getElementById("playerTitle");
+  if (tEl) tEl.textContent = currentSpace.title;
+  const h = currentSpace.hostHandle || "";
+  const hEl = document.getElementById("playerHost");
+  if (hEl) hEl.textContent = h ? `@${h}` : "LIVE";
+  const hBadge = document.getElementById("playerHostBadge");
+  if (hBadge) hBadge.textContent = h ? `@${h}` : "LIVE";
+  if (typeof setAvatarElement === "function") setAvatarElement("playerHostAvatar", "playerHostFallback", h);
+  if (typeof renderSummary === "function") renderSummary(null);
+  if (typeof renderTranscript === "function") renderTranscript();
+  if (typeof renderSpeakerChips === "function") renderSpeakerChips();
+
+  const src = `/api/live/${encodeURIComponent(spaceId)}/playlist.m3u8`;
+  audio.src = src;
+  audio.playbackRate = 1.0;
+  const sb = document.getElementById("speedBtn");
+  if (sb) sb.textContent = "1.0x";
+  if (window._svLiveDvrTimer) clearInterval(window._svLiveDvrTimer);
+  const _startedAt = Number(startedAtMs) || Date.now();
+  let _dvrSeenOpen = false;
+  const syncLiveDuration = () => {
+    const sheetOpen = document.getElementById("playerSheet")?.classList.contains("open");
+    const miniOpen = document.getElementById("miniPlayer")?.classList.contains("open");
+    if (sheetOpen || miniOpen) _dvrSeenOpen = true;
+    else if (_dvrSeenOpen) {
+      clearInterval(window._svLiveDvrTimer);
+      window._svLiveDvrTimer = null;
+      return;
+    }
+    let liveEnd = 0;
+    if (audio.seekable && audio.seekable.length > 0) {
+      liveEnd = Math.floor(audio.seekable.end(audio.seekable.length - 1));
+    }
+    if ((!liveEnd || !isFinite(liveEnd)) && isFinite(audio.duration) && audio.duration > 0) {
+      liveEnd = Math.floor(audio.duration);
+    }
+    const elapsedEst = Math.max(0, Math.floor((Date.now() - _startedAt) / 1000));
+    const targetMax = Math.max(liveEnd || 0, elapsedEst, 1);
+    window._svLiveDvrMax = targetMax;
+    seekBar.setAttribute("max", String(targetMax));
+    seekBar.max = targetMax;
+    const curSec = Math.floor(audio.currentTime || 0);
+    if (!isSeeking && document.activeElement !== seekBar) {
+      seekBar.value = Math.min(curSec, targetMax);
+    }
+    const curEl = document.getElementById("curTime");
+    const remEl = document.getElementById("remTime");
+    if (curEl && typeof fmtTime === "function") curEl.textContent = fmtTime(curSec);
+    if (remEl && typeof fmtTime === "function") remEl.textContent = "-" + fmtTime(Math.max(0, targetMax - curSec));
+  };
+  audio.onloadedmetadata = () => {
+    syncLiveDuration();
+    if (typeof updateMediaSession === "function") updateMediaSession();
+  };
+  audio.ondurationchange = syncLiveDuration;
+  audio.onprogress = syncLiveDuration;
+  syncLiveDuration();
+  window._svLiveDvrTimer = setInterval(syncLiveDuration, 1000);
+  document.getElementById("playerSheet").classList.add("open");
+  document.getElementById("miniPlayer").classList.remove("open");
+  document.body.classList.remove("has-mini");
+  document.getElementById("miniTitle").textContent = currentSpace.title;
+  audio.play().catch((err) => {
+    console.warn("Live playback error:", err);
+  });
+};
