@@ -6,8 +6,11 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="SpaceVault" />
-  <meta name="theme-color" content="#000000" />
+  <meta name="theme-color" content="#0a0e17" />
   <link rel="manifest" href="/manifest.json" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Montserrat:wght@700&display=swap" rel="stylesheet" />
   <title>SpaceVault</title>
   <style>
     :root {
@@ -129,7 +132,7 @@
       -webkit-backdrop-filter: blur(20px);
       border-top: 1px solid var(--border);
       display: grid;
-      grid-template-columns: repeat(4, 1fr);
+      grid-template-columns: repeat(5, 1fr);
       padding: 8px 6px calc(8px + env(safe-area-inset-bottom));
     }
     nav.bottom button {
@@ -144,6 +147,7 @@
       position: relative;
     }
     nav.bottom button.active { color: var(--accent); }
+    nav.bottom svg { width: 20px; height: 20px; stroke-width: 1.85; }
     .badge {
       position: absolute;
       top: 2px; right: 20%;
@@ -465,16 +469,472 @@
     #svBackupsFab { display: none !important; }
   
 #sv-theme-btn{display:none!important;}
+
+    /* =======================================================
+       LOOK 2: iOS 18 DYNAMIC GLASSMORPHIC THEME (ios-glass)
+       ======================================================= */
+    body[data-sv-theme="ios-glass"] {
+      --bg: #0a0e17;
+      --card: rgba(255, 255, 255, 0.065);
+      --card2: rgba(255, 255, 255, 0.11);
+      --border: rgba(255, 255, 255, 0.14);
+      --text: #ffffff;
+      --muted: rgba(255, 255, 255, 0.65);
+      --accent: #38bdf8;
+      --accent-violet: #8b5cf6;
+      --accent-soft: rgba(56, 189, 248, 0.18);
+      --glass-specular: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+      background-color: #0a0e17 !important;
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", sans-serif;
+      font-variant-numeric: tabular-nums;
+      overflow-x: clip;
+      padding-bottom: calc(104px + env(safe-area-inset-bottom));
+      -webkit-font-smoothing: antialiased;
+    }
+    body[data-sv-theme="ios-glass"].has-mini {
+      padding-bottom: calc(200px + env(safe-area-inset-bottom));
+    }
+    body[data-sv-theme="ios-glass"]::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      z-index: -1;
+      pointer-events: none;
+      background:
+        radial-gradient(circle at 12% 24%, rgba(56, 189, 248, 0.22) 0%, transparent 46%),
+        radial-gradient(circle at 88% 34%, rgba(139, 92, 246, 0.25) 0%, transparent 48%),
+        radial-gradient(circle at 50% 92%, rgba(56, 189, 248, 0.12) 0%, transparent 44%);
+    }
+
+    /* Dynamic Island-style Floating Live Pill */
+    #svDynamicPill {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin: 8px auto 2px;
+      width: fit-content;
+      max-width: calc(100% - 32px);
+      padding: 6px 14px;
+      border-radius: 999px;
+      background: rgba(8, 12, 20, 0.88);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.15);
+      backdrop-filter: blur(24px);
+      -webkit-backdrop-filter: blur(24px);
+      font-size: 12px;
+      font-weight: 600;
+      color: #fff;
+      cursor: pointer;
+    }
+    #svDynamicPill.active { display: flex; }
+    .sv-di-wave {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      height: 12px;
+    }
+    .sv-di-wave span {
+      width: 2.5px;
+      border-radius: 99px;
+      background: linear-gradient(180deg, #38bdf8, #8b5cf6);
+      animation: svWavePulse 1.1s ease-in-out infinite;
+    }
+    .sv-di-wave span:nth-child(2) { animation-delay: 0.15s; height: 100%; }
+    .sv-di-wave span:nth-child(3) { animation-delay: 0.3s; height: 70%; }
+    .sv-di-wave span:nth-child(4) { animation-delay: 0.45s; height: 90%; }
+    .sv-di-wave span:nth-child(1) { height: 55%; }
+    @keyframes svWavePulse {
+      0%, 100% { transform: scaleY(0.45); opacity: 0.7; }
+      50% { transform: scaleY(1); opacity: 1; }
+    }
+
+    /* Glass Header */
+    body[data-sv-theme="ios-glass"] header {
+      background: rgba(10, 14, 23, 0.62);
+      backdrop-filter: blur(26px) saturate(170%);
+      -webkit-backdrop-filter: blur(26px) saturate(170%);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      padding: 12px 16px 10px;
+    }
+    body[data-sv-theme="ios-glass"] header h1 {
+      font-family: "Montserrat", -apple-system, BlinkMacSystemFont, sans-serif;
+      font-size: 22px;
+      font-weight: 700;
+      letter-spacing: -0.4px;
+    }
+    .sv-header-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      flex-wrap: wrap;
+    }
+    .sv-header-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .sv-icon-circle {
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      padding: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      color: #e2e8f0;
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+    }
+    body[data-sv-theme="ios-glass"] .pill {
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      color: #e2e8f0;
+      font-weight: 600;
+      font-size: 11px;
+      padding: 4px 10px;
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+    }
+    body[data-sv-theme="ios-glass"] .pill.is-live {
+      background: rgba(239, 68, 68, 0.18);
+      border-color: rgba(239, 68, 68, 0.5);
+      color: #fca5a5;
+    }
+
+    /* Segmented Glass Pill Bar */
+    .sv-segmented-wrap {
+      display: none;
+      max-width: 680px;
+      margin: 10px auto 2px;
+      padding: 0 16px;
+    }
+    body[data-sv-theme="ios-glass"] .sv-segmented-wrap { display: block; }
+    .sv-segmented-bar {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 4px;
+      padding: 4px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.13);
+      backdrop-filter: blur(22px) saturate(160%);
+      -webkit-backdrop-filter: blur(22px) saturate(160%);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    }
+    .sv-segmented-bar button {
+      border: 0;
+      background: transparent;
+      color: rgba(255, 255, 255, 0.68);
+      font-size: 13px;
+      font-weight: 600;
+      padding: 8px 6px;
+      border-radius: 999px;
+      transition: background 0.2s ease, color 0.2s ease;
+    }
+    .sv-segmented-bar button.active {
+      background: rgba(255, 255, 255, 0.16);
+      color: #ffffff;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 4px 12px rgba(0, 0, 0, 0.22);
+    }
+
+    /* Glass Cards */
+    body[data-sv-theme="ios-glass"] .card {
+      background: var(--card) !important;
+      border: 1px solid var(--border) !important;
+      border-radius: 20px !important;
+      padding: 15px 16px;
+      backdrop-filter: blur(22px) saturate(160%);
+      -webkit-backdrop-filter: blur(22px) saturate(160%);
+      box-shadow: var(--glass-specular), 0 10px 28px rgba(0, 0, 0, 0.32);
+    }
+    body[data-sv-theme="ios-glass"] .progress-bar {
+      height: 4px;
+      background: rgba(255, 255, 255, 0.1);
+    }
+    body[data-sv-theme="ios-glass"] .progress-fill {
+      background: linear-gradient(90deg, #38bdf8, #8b5cf6) !important;
+      box-shadow: 0 0 10px rgba(56, 189, 248, 0.5);
+    }
+    body[data-sv-theme="ios-glass"] button.primary {
+      background: linear-gradient(135deg, #38bdf8, #8b5cf6);
+      color: #fff;
+      box-shadow: 0 6px 18px rgba(56, 189, 248, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+    }
+    body[data-sv-theme="ios-glass"] input,
+    body[data-sv-theme="ios-glass"] select {
+      background: rgba(255, 255, 255, 0.07);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 14px;
+      color: #fff;
+    }
+
+    /* Hero Live Recording Card (Look 2 Luminous Border) */
+    .sv-live-hero {
+      position: relative;
+      border-radius: 24px !important;
+      padding: 18px !important;
+      margin-bottom: 14px;
+      background: linear-gradient(145deg, rgba(56, 189, 248, 0.11), rgba(139, 92, 246, 0.13)) !important;
+      backdrop-filter: blur(28px) saturate(185%);
+      -webkit-backdrop-filter: blur(28px) saturate(185%);
+      box-shadow: 0 0 32px rgba(139, 92, 246, 0.2), 0 16px 36px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.24) !important;
+      border: none !important;
+    }
+    .sv-live-hero::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      padding: 1.5px;
+      background: linear-gradient(135deg, rgba(56, 189, 248, 0.85), rgba(139, 92, 246, 0.88));
+      -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+      -webkit-mask-composite: xor;
+      mask-composite: exclude;
+      pointer-events: none;
+    }
+    .sv-live-badge-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 4px 12px;
+      border-radius: 999px;
+      font-family: "JetBrains Mono", ui-monospace, monospace;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      color: #fca5a5;
+      background: rgba(239, 68, 68, 0.18);
+      border: 1px solid rgba(239, 68, 68, 0.48);
+    }
+    .sv-waveform {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 3px;
+      height: 36px;
+      margin: 14px 0;
+      padding: 0 2px;
+    }
+    .sv-waveform span {
+      flex: 1;
+      border-radius: 99px;
+      background: linear-gradient(180deg, #38bdf8 0%, #8b5cf6 100%);
+      opacity: 0.88;
+      animation: svWavePulse 1.3s ease-in-out infinite;
+    }
+    .sv-live-inner-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: 16px;
+      background: rgba(255, 255, 255, 0.07);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+    }
+
+    /* Library Card Play Circle & AI Badge */
+    .sv-ai-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+      color: #e0f2fe;
+      background: rgba(56, 189, 248, 0.16);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+    }
+    .sv-play-circle {
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(255, 255, 255, 0.11);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      color: #ffffff;
+      font-size: 13px;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+    }
+
+    /* Floating Mini-Player Glass Sheet */
+    body[data-sv-theme="ios-glass"] #miniPlayer {
+      left: 12px;
+      right: 12px;
+      max-width: 656px;
+      margin: 0 auto;
+      bottom: calc(84px + env(safe-area-inset-bottom));
+      border-radius: 26px;
+      padding: 12px 14px;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 10px;
+      background: rgba(22, 30, 46, 0.72);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      backdrop-filter: blur(34px) saturate(190%);
+      -webkit-backdrop-filter: blur(34px) saturate(190%);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 18px 42px rgba(0, 0, 0, 0.55);
+    }
+    .sv-mini-top {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      cursor: pointer;
+    }
+    .sv-mini-controls {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .sv-mini-btn {
+      background: rgba(255, 255, 255, 0.09);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 999px;
+      padding: 6px 11px;
+      font-size: 12px;
+      font-weight: 600;
+      color: #fff;
+    }
+    .sv-ai-catchup-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 7px 14px;
+      border-radius: 999px;
+      border: 1px solid rgba(56, 189, 248, 0.55);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 700;
+      background: linear-gradient(135deg, rgba(139, 92, 246, 0.62), rgba(56, 189, 248, 0.52));
+      box-shadow: 0 0 18px rgba(56, 189, 248, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+      margin-left: auto;
+    }
+
+    /* Floating Capsule Bottom Tab Dock */
+    body[data-sv-theme="ios-glass"] nav.bottom {
+      left: 14px;
+      right: 14px;
+      max-width: 652px;
+      margin: 0 auto;
+      bottom: calc(10px + env(safe-area-inset-bottom));
+      grid-template-columns: repeat(5, 1fr);
+      padding: 6px;
+      border-radius: 999px;
+      background: rgba(22, 30, 46, 0.72);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      backdrop-filter: blur(30px) saturate(185%);
+      -webkit-backdrop-filter: blur(30px) saturate(185%);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 14px 36px rgba(0, 0, 0, 0.52);
+    }
+    body[data-sv-theme="ios-glass"] nav.bottom button {
+      border-radius: 999px;
+      padding: 7px 4px;
+      font-size: 10.5px;
+      font-weight: 600;
+      color: rgba(255, 255, 255, 0.66);
+      transition: background 0.2s ease, color 0.2s ease;
+    }
+    body[data-sv-theme="ios-glass"] nav.bottom button.active {
+      background: rgba(56, 189, 248, 0.22);
+      color: #38bdf8;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25);
+    }
+    body[data-sv-theme="ios-glass"] nav.bottom svg {
+      width: 20px;
+      height: 20px;
+      stroke-width: 1.85;
+    }
+
+    /* Full Player Sheet Glass */
+    body[data-sv-theme="ios-glass"] #playerSheet {
+      background:
+        radial-gradient(circle at 18% 18%, rgba(56, 189, 248, 0.18), transparent 46%),
+        radial-gradient(circle at 86% 26%, rgba(139, 92, 246, 0.22), transparent 48%),
+        #0a0e17;
+    }
+    body[data-sv-theme="ios-glass"] .player-head {
+      background: rgba(10, 14, 23, 0.65);
+      backdrop-filter: blur(22px);
+      -webkit-backdrop-filter: blur(22px);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+    }
+    body[data-sv-theme="ios-glass"] .now-speaking {
+      background: linear-gradient(145deg, rgba(56, 189, 248, 0.12), rgba(139, 92, 246, 0.16));
+      border: 1px solid rgba(56, 189, 248, 0.42);
+      border-radius: 24px;
+      backdrop-filter: blur(24px);
+      -webkit-backdrop-filter: blur(24px);
+      box-shadow: 0 0 28px rgba(139, 92, 246, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+    }
+    body[data-sv-theme="ios-glass"] .play-btn {
+      background: linear-gradient(135deg, #38bdf8, #8b5cf6);
+      box-shadow: 0 10px 26px rgba(56, 189, 248, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.32);
+    }
+    body[data-sv-theme="ios-glass"] .summary-box,
+    body[data-sv-theme="ios-glass"] .transcript-list {
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.13);
+      border-radius: 18px;
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+    }
+    body[data-sv-theme="ios-glass"] #summarizeBtn {
+      background: linear-gradient(135deg, rgba(139, 92, 246, 0.62), rgba(56, 189, 248, 0.52));
+      border: 1px solid rgba(56, 189, 248, 0.5);
+      color: #fff;
+      border-radius: 999px;
+      padding: 7px 14px;
+      box-shadow: 0 0 16px rgba(56, 189, 248, 0.25);
+    }
+
 </style>
 </head>
 <body>
+  <div id="svDynamicPill" onclick="switchTab('live')" title="Tap to view Live capture">
+    <span class="sv-di-wave"><span></span><span></span><span></span><span></span></span>
+    <span id="svDynamicText">SpaceVault • Live Rec</span>
+    <span id="svDynamicTimer" class="live-elapsed" data-started-at="" style="font-family:'JetBrains Mono',monospace;color:#38bdf8;">00:00</span>
+  </div>
+
   <header>
-    <h1>SpaceVault</h1>
-    <div id="statusPill" class="pill"><span class="dot"></span><span>Ready</span></div>
+    <div class="sv-header-left">
+      <h1>SpaceVault</h1>
+      <div id="statusPill" class="pill"><span class="dot"></span><span>Ready</span></div>
+    </div>
+    <div class="sv-header-actions">
+      <button type="button" class="sv-icon-circle" onclick="if(window.openAppearanceModal)window.openAppearanceModal();" title="Appearance &amp; Themes" aria-label="Appearance">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg>
+      </button>
+      <button type="button" class="sv-icon-circle" onclick="if(typeof openBackupsModal==='function')openBackupsModal();" title="Backups Folder" aria-label="Backups">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>
+      </button>
+    </div>
   </header>
+
+  <div class="sv-segmented-wrap">
+    <div class="sv-segmented-bar" id="svSegmentedBar">
+      <button type="button" class="active" data-tab="library" onclick="switchTab('library')">Library</button>
+      <button type="button" data-tab="live" onclick="switchTab('live')">Live</button>
+      <button type="button" data-tab="accounts" onclick="switchTab('accounts')">Accounts</button>
+      <button type="button" data-tab="backups" onclick="if(typeof openBackupsModal==='function')openBackupsModal();">Backups</button>
+    </div>
+  </div>
 
   <main>
     <section id="tab-library" class="tab active">
+      <div id="libraryLiveHero"></div>
       <div id="libraryList"></div>
     </section>
 
@@ -547,16 +1007,46 @@
   </main>
 
   <div id="miniPlayer">
-    <span id="miniTitle" class="mini-title" onclick="expandPlayer()">Playing</span>
-    <button id="miniToggle" onclick="togglePlay()">⏯</button>
-    <button onclick="closePlayer()">✕</button>
+    <div class="sv-mini-top" onclick="expandPlayer()">
+      <img id="miniAvatar" class="lib-avatar" style="width:34px;height:34px;display:none;" alt="" />
+      <span id="miniFallback" class="lib-fallback" style="width:34px;height:34px;font-size:12px;">SV</span>
+      <div style="min-width:0;flex:1;">
+        <div id="miniHost" style="font-size:11px;color:var(--muted);font-weight:600;letter-spacing:0.03em;">NOW PLAYING</div>
+        <div id="miniTitle" class="mini-title" style="font-weight:600;font-size:13.5px;">Playing</div>
+      </div>
+      <button type="button" class="sv-mini-btn" onclick="event.stopPropagation(); closePlayer()" aria-label="Close player">✕</button>
+    </div>
+    <div class="sv-mini-controls" style="gap:5px;flex-wrap:wrap;">
+      <button type="button" class="sv-mini-btn" style="padding:6px 8px;font-size:11px;" onclick="skip(-30)">-30s</button>
+      <button type="button" class="sv-mini-btn" style="padding:6px 8px;font-size:11px;" onclick="skip(-15)">-15s</button>
+      <button type="button" id="miniToggle" class="sv-mini-btn" style="padding:6px 12px;" onclick="togglePlay()">▶</button>
+      <button type="button" class="sv-mini-btn" style="padding:6px 8px;font-size:11px;" onclick="skip(15)">+15s</button>
+      <button type="button" class="sv-mini-btn" style="padding:6px 8px;font-size:11px;" onclick="skip(30)">+30s</button>
+      <button type="button" class="sv-ai-catchup-pill" style="padding:6px 11px;font-size:11px;" onclick="expandPlayer(); setTimeout(() => { const el = document.getElementById('summaryBox'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, 150);">✨ AI</button>
+    </div>
   </div>
 
   <nav class="bottom">
-    <button class="active" data-tab="library" onclick="switchTab('library')">🎙️<span>Library</span></button>
-    <button data-tab="live" onclick="switchTab('live')">🔴<span>Live</span><span id="liveBadge" class="badge">0</span></button>
-    <button data-tab="accounts" onclick="switchTab('accounts')">👤<span>Accounts</span></button>
-    <button data-tab="settings" onclick="switchTab('settings')">⚙️<span>Settings</span></button>
+    <button class="active" data-tab="library" onclick="switchTab('library')">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/><path d="M10 8l4 2.5-4 2.5V8z"/></svg>
+      <span>Library</span><span id="libraryBadge" class="badge">0</span>
+    </button>
+    <button data-tab="live" onclick="switchTab('live')">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9"/><path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5"/><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5"/><path d="M19.1 4.9C23 8.8 23 15.1 19.1 19"/></svg>
+      <span>Live</span><span id="liveBadge" class="badge">0</span>
+    </button>
+    <button data-tab="accounts" onclick="switchTab('accounts')">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+      <span>Accounts</span>
+    </button>
+    <button data-tab="backups" onclick="if(typeof openBackupsModal==='function')openBackupsModal();">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>
+      <span>Backups</span>
+    </button>
+    <button data-tab="settings" onclick="switchTab('settings')">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      <span>Settings</span>
+    </button>
   </nav>
 
   <div id="playerSheet">
@@ -594,11 +1084,15 @@
         <span id="remTime">-00:00</span>
       </div>
 
-      <div class="controls">
-        <button class="skip-btn" onclick="skip(-15)">-15s</button>
+      <div class="controls" style="gap:10px;flex-wrap:nowrap;">
+        <button class="skip-btn" style="width:46px;height:46px;font-size:12px;padding:0;" onclick="skip(-30)">-30s</button>
+        <button class="skip-btn" style="width:46px;height:46px;font-size:12px;padding:0;" onclick="skip(-15)">-15s</button>
         <button id="playPauseBtn" class="play-btn" onclick="togglePlay()">▶</button>
-        <button class="skip-btn" onclick="skip(30)">+30s</button>
-        <button id="speedBtn" class="small" onclick="cycleSpeed()">1.0x</button>
+        <button class="skip-btn" style="width:46px;height:46px;font-size:12px;padding:0;" onclick="skip(15)">+15s</button>
+        <button class="skip-btn" style="width:46px;height:46px;font-size:12px;padding:0;" onclick="skip(30)">+30s</button>
+      </div>
+      <div style="display:flex;justify-content:center;margin-top:-4px;margin-bottom:10px;">
+        <button id="speedBtn" class="small" style="border-radius:999px;padding:5px 14px;" onclick="cycleSpeed()">1.0x</button>
       </div>
 
       <div class="between" style="margin-top:16px;">
@@ -615,7 +1109,7 @@
     </div>
   </div>
 
-  <script src="/app.js"></script>
+  <script src="/app.js?v=20261229glass2"></script>
 
   <!-- sv-theme-switcher -->
   
@@ -625,8 +1119,8 @@
 
 
 
-<div id="svAppearanceModal" style="display:none;position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,0.72);align-items:center;justify-content:center;padding:16px;"><div style="width:100%;max-width:360px;background:#111827;color:#f3f4f6;border:1px solid #374151;border-radius:16px;overflow:hidden;box-shadow:0 20px 50px rgba(0,0,0,0.5);"><div style="display:flex;justify-content:space-between;align-items:center;padding:14px 16px;border-bottom:1px solid #1f2937;"><strong style="font-size:16px;">&#127912; Appearance</strong><button type="button" onclick="document.getElementById('svAppearanceModal').style.display='none';" style="background:#1f2937;color:#e5e7eb;border:1px solid #374151;border-radius:8px;padding:6px 10px;font-size:12px;cursor:pointer;">Close</button></div><div style="padding:14px 16px;display:grid;gap:10px;"><button type="button" class="sv-theme-opt" data-theme="classic" style="justify-content:flex-start;padding:12px;"><span class="sv-swatch" style="background:#8b5cf6"></span>Classic v1.0</button><button type="button" class="sv-theme-opt" data-theme="purple-glass" style="justify-content:flex-start;padding:12px;"><span class="sv-swatch" style="background:linear-gradient(135deg,#9b6dff,#c084fc)"></span>Purple Glass</button><button type="button" class="sv-theme-opt" data-theme="emerald" style="justify-content:flex-start;padding:12px;"><span class="sv-swatch" style="background:#1db954"></span>Emerald Dark</button><button type="button" class="sv-theme-opt" data-theme="ios-blue" style="justify-content:flex-start;padding:12px;"><span class="sv-swatch" style="background:#38bdf8"></span>iOS Slate Blue</button></div></div></div>
-<script>(function(){var K="spacevault_theme";function apply(t){if(!t||t==="classic"){document.body.removeAttribute("data-sv-theme");t="classic";}else{document.body.setAttribute("data-sv-theme",t);}var bs=document.querySelectorAll("#svAppearanceModal .sv-theme-opt");bs.forEach(function(b){b.classList.toggle("active",b.getAttribute("data-theme")===t);});try{localStorage.setItem(K,t);}catch(e){}}window.openAppearanceModal=function(){var m=document.getElementById("svAppearanceModal");if(m){m.style.display="flex";apply(localStorage.getItem(K)||"classic");}};document.addEventListener("click",function(e){var b=e.target.closest("#svAppearanceModal .sv-theme-opt");if(b){apply(b.getAttribute("data-theme"));return;}var m=document.getElementById("svAppearanceModal");if(e.target===m)m.style.display="none";});apply(localStorage.getItem(K)||"classic");})();</script>
-<script>(function(){document.addEventListener('click',function(e){const btn=e.target.closest('[data-tab="library"]');if(!btn)return;if(typeof svRenderLibraryBadge==='function')svRenderLibraryBadge(0);fetch('/api/library').then((r)=>r.ok?r.json():null).then((d)=>{if(d&&typeof svGetLibraryIds==='function')localStorage.setItem('spacevault_seen_library_ids',JSON.stringify(svGetLibraryIds(d)));}).catch(()=>{});});})();</script>
+<div id="svAppearanceModal" style="display:none;position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,0.72);align-items:center;justify-content:center;padding:16px;"><div style="width:100%;max-width:360px;background:#111827;color:#f3f4f6;border:1px solid #374151;border-radius:16px;overflow:hidden;box-shadow:0 20px 50px rgba(0,0,0,0.5);"><div style="display:flex;justify-content:space-between;align-items:center;padding:14px 16px;border-bottom:1px solid #1f2937;"><strong style="font-size:16px;">&#127912; Appearance</strong><button type="button" onclick="document.getElementById('svAppearanceModal').style.display='none';" style="background:#1f2937;color:#e5e7eb;border:1px solid #374151;border-radius:8px;padding:6px 10px;font-size:12px;cursor:pointer;">Close</button></div><div style="padding:14px 16px;display:grid;gap:10px;"><button type="button" class="sv-theme-opt" data-theme="ios-glass" style="justify-content:flex-start;padding:12px;"><span class="sv-swatch" style="background:linear-gradient(135deg,#38bdf8,#8b5cf6)"></span>iOS 18 Dynamic Glass</button><button type="button" class="sv-theme-opt" data-theme="classic" style="justify-content:flex-start;padding:12px;"><span class="sv-swatch" style="background:#8b5cf6"></span>Classic v0.1</button><button type="button" class="sv-theme-opt" data-theme="purple-glass" style="justify-content:flex-start;padding:12px;"><span class="sv-swatch" style="background:linear-gradient(135deg,#9b6dff,#c084fc)"></span>Purple Glass</button><button type="button" class="sv-theme-opt" data-theme="emerald" style="justify-content:flex-start;padding:12px;"><span class="sv-swatch" style="background:#1db954"></span>Emerald Dark</button><button type="button" class="sv-theme-opt" data-theme="ios-blue" style="justify-content:flex-start;padding:12px;"><span class="sv-swatch" style="background:#38bdf8"></span>iOS Slate Blue</button></div></div></div>
+<script>(function(){var K="spacevault_theme";function apply(t){if(!t||t==="classic"){document.body.removeAttribute("data-sv-theme");t="classic";}else{document.body.setAttribute("data-sv-theme",t);}var bs=document.querySelectorAll("#svAppearanceModal .sv-theme-opt");bs.forEach(function(b){b.classList.toggle("active",b.getAttribute("data-theme")===t);});try{localStorage.setItem(K,t);}catch(e){}}window.openAppearanceModal=function(){var m=document.getElementById("svAppearanceModal");if(m){m.style.display="flex";apply(localStorage.getItem(K)||"ios-glass");}};document.addEventListener("click",function(e){var b=e.target.closest("#svAppearanceModal .sv-theme-opt");if(b){apply(b.getAttribute("data-theme"));return;}var m=document.getElementById("svAppearanceModal");if(e.target===m)m.style.display="none";});apply(localStorage.getItem(K)||"ios-glass");})();</script>
+<script>(function(){document.addEventListener('click',function(e){const btn=e.target.closest('[data-tab="library"]');if(!btn)return;if(typeof svRenderLibraryBadge==='function')svRenderLibraryBadge(0);fetch('/api/spaces').then((r)=>r.ok?r.json():null).then((d)=>{if(d&&typeof svGetLibraryIds==='function')localStorage.setItem('spacevault_seen_library_ids',JSON.stringify(svGetLibraryIds(d)));}).catch(()=>{});});})();</script>
 </body>
 </html>

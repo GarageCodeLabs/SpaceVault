@@ -52,10 +52,12 @@ function escapeHtml(s) {
 }
 
 function switchTab(name) {
+  const target = document.getElementById(`tab-${name}`);
+  if (!target) return;
   document.querySelectorAll('.tab').forEach((el) => el.classList.remove('active'));
-  document.querySelectorAll('nav.bottom button').forEach((el) => el.classList.remove('active'));
-  document.getElementById(`tab-${name}`).classList.add('active');
-  document.querySelector(`nav.bottom button[data-tab="${name}"]`).classList.add('active');
+  document.querySelectorAll('nav.bottom button, .sv-segmented-bar button').forEach((el) => el.classList.remove('active'));
+  target.classList.add('active');
+  document.querySelectorAll(`nav.bottom button[data-tab="${name}"], .sv-segmented-bar button[data-tab="${name}"]`).forEach((el) => el.classList.add('active'));
 }
 
 async function loadLibrary() {
@@ -73,22 +75,32 @@ async function loadLibrary() {
     const pct = s.duration ? Math.min(100, Math.round((s.progress / s.duration) * 100)) : 0;
     const date = new Date(s.startedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
     return `
-      <div class="card" onclick="openPlayer('${s.id}')">
-        <div class="between">
-          <div class="space-title">${escapeHtml(s.title)}</div>
-          <button class="small danger" onclick="event.stopPropagation(); deleteSpace('${s.id}')">Delete</button>
-        </div>
-        <div class="meta">
-          <span style="display:inline-flex;align-items:center;gap:6px;">
-      <img class="lib-avatar" src="/api/avatar/${encodeURIComponent(String(s.hostHandle || '').replace(/^@/, ''))}" alt="" onerror="this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='inline-flex';" />
-      <span class="lib-fallback" style="display:none;width:20px;height:20px;font-size:9px;">${escapeHtml((String(s.hostHandle || 'SP').replace(/^@/, '').slice(0,2)).toUpperCase())}</span>
-      @${escapeHtml(s.hostHandle)}
-    </span>
-          <span>${date}</span>
-          <span>${fmtTime(s.duration)}</span>
-          <span>${fmtSize(s.fileSizeBytes)}</span>
-          ${s.hasSummary ? '<span>✨ AI Summary</span>' : ''}
-          ${s.hasTranscript ? '<span>💬 Speakers</span>' : ''}
+      <div class="card sv-lib-card" onclick="openPlayer('${s.id}')" style="cursor:pointer;">
+        <div class="between" style="align-items:flex-start;gap:12px;">
+          <div style="min-width:0;flex:1;">
+            <div class="space-title" style="margin-bottom:6px;">${escapeHtml(s.title)}</div>
+            <div class="meta" style="align-items:center;gap:8px;">
+              <span style="display:inline-flex;align-items:center;gap:6px;">
+                ${String(s.hostHandle || '').replace(/^@/, '').trim().toLowerCase() !== 'unknown' && String(s.hostHandle || '').trim()
+                  ? `<img class="lib-avatar" style="width:22px;height:22px;flex:0 0 22px;" src="/api/avatar/${encodeURIComponent(String(s.hostHandle || '').replace(/^@/, ''))}" alt="" onerror="this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='inline-flex';" />
+                     <span class="lib-fallback" style="display:none;width:22px;height:22px;flex:0 0 22px;font-size:9px;">${escapeHtml((String(s.hostHandle || 'SP').replace(/^@/, '').slice(0,2)).toUpperCase())}</span>`
+                  : `<span class="lib-fallback" style="display:inline-flex;width:22px;height:22px;flex:0 0 22px;font-size:9px;">?</span>`}
+                <span>@${escapeHtml(s.hostHandle)}</span>
+              </span>
+              <span>•</span>
+              <span>${fmtTime(s.duration)}</span>
+              ${s.hasSummary ? '<span class="sv-ai-pill">✨ AI SUMMARY READY</span>' : ''}
+              ${s.hasTranscript ? '<span style="font-size:11px;">💬 Speakers</span>' : ''}
+            </div>
+            <div class="meta" style="margin-top:5px;font-size:11.5px;opacity:0.78;">
+              <span>${date}</span>
+              ${s.fileSizeBytes ? `<span>• ${fmtSize(s.fileSizeBytes)}</span>` : ''}
+            </div>
+          </div>
+          <div style="display:flex;flex-direction:column;align-items:flex-end;gap:8px;flex-shrink:0;">
+            <div class="sv-play-circle" aria-hidden="true">▶</div>
+            <button class="small danger" style="padding:4px 8px;font-size:11px;" onclick="event.stopPropagation(); deleteSpace('${s.id}')">Delete</button>
+          </div>
         </div>
         <div class="progress-bar"><div class="progress-fill" style="width:${pct}%"></div></div>
       </div>`;
@@ -103,13 +115,30 @@ async function loadStatus() {
   const badge = document.getElementById('liveBadge');
   const count = st.activeRecordings.length;
 
+  const dynPill = document.getElementById('svDynamicPill');
+  const dynTimer = document.getElementById('svDynamicTimer');
+  const dynText = document.getElementById('svDynamicText');
+
   if (count > 0) {
-    pill.innerHTML = `<span class="dot live"></span><span>Recording (${count})</span>`;
+    pill.classList.add('is-live');
+    pill.innerHTML = `<span class="dot live"></span><span>LIVE (${count})</span>`;
     badge.style.display = 'inline-block';
     badge.textContent = count;
+    if (dynPill) {
+      const first = st.activeRecordings[0];
+      const started = first.startedAt || (Date.now() - (first.elapsedSec || 0) * 1000);
+      dynPill.classList.add('active');
+      if (dynText) dynText.textContent = count > 1 ? `SpaceVault • ${count} Live Recs` : 'SpaceVault • Live Rec';
+      if (dynTimer) {
+        dynTimer.setAttribute('data-started-at', String(started));
+        dynTimer.textContent = fmtTime(first.elapsedSec);
+      }
+    }
   } else {
+    pill.classList.remove('is-live');
     pill.innerHTML = `<span class="dot" style="background:${st.crawlerRunning ? '#22c55e' : '#eab308'}"></span><span>${st.crawlerRunning ? 'Watching' : 'Idle'}</span>`;
     badge.style.display = 'none';
+    if (dynPill) dynPill.classList.remove('active');
   }
 
   if (st.disk && typeof st.disk.freeBytes === 'number') {
@@ -137,30 +166,46 @@ async function loadStatus() {
   }
 
   const activeList = document.getElementById('activeList');
+  const libHero = document.getElementById('libraryLiveHero');
+  const waveHeights = [28,55,38,82,64,95,46,72,34,60,88,52,78,96,42,68,84,48,62,36,74,50,30];
+  const waveBars = waveHeights.map((h, i) => `<span style="height:${h}%;animation-delay:${(i % 7) * 0.12}s;"></span>`).join('');
+
   if (!count) {
     activeList.innerHTML = '<div class="empty">No monitored accounts are live right now.</div>';
+    if (libHero) libHero.innerHTML = '';
   } else {
-    activeList.innerHTML = st.activeRecordings.map((r) => `
-      <div class="card">
-        <div class="between" style="align-items:flex-start;gap:10px;">
-          <div class="space-title" style="min-width:0;flex:1;">${escapeHtml(r.title)}</div>
+    const heroHtml = st.activeRecordings.map((r) => {
+      const started = r.startedAt || (Date.now() - (r.elapsedSec || 0) * 1000);
+      const cleanH = String(r.hostHandle || '').replace(/^@/, '');
+      return `
+      <div class="card sv-live-hero">
+        <div class="between" style="align-items:center;gap:8px;margin-bottom:10px;">
+          <span class="sv-live-badge-pill">
+            <span class="dot live"></span>
+            <span>LIVE RECORDING — <span class="live-elapsed" data-started-at="${started}">${fmtTime(r.elapsedSec)}</span></span>
+          </span>
           <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
-            <span class="pill"><span class="dot live"></span>LIVE</span>
             ${Number(r.crashProofBytes || 0) > 0
-              ? `<button type="button" onclick="window.playLiveSpace('${escapeHtml(r.spaceId || r.id || '')}', '${escapeHtml((r.title || 'Live Space').replace(/'/g, ''))}', '${escapeHtml(r.hostHandle || '')}', ${r.startedAt || (Date.now() - (r.elapsedSec || 0) * 1000)})" style="background:#065f46;color:#d1fae5;border:1px solid #047857;border-radius:999px;padding:4px 10px;font-size:11px;font-weight:600;cursor:pointer;">Listen</button>`
-              : `<button type="button" disabled title="No captured audio yet" style="background:#1f2937;color:#9ca3af;border:1px solid #374151;border-radius:999px;padding:4px 10px;font-size:11px;font-weight:600;cursor:not-allowed;opacity:0.75;">No audio yet</button>`}
-            <button type="button" onclick="window.stopLiveRecording('${escapeHtml(r.spaceId || r.id || '')}', this)" style="background:#7f1d1d;color:#fecaca;border:1px solid #991b1b;border-radius:999px;padding:4px 10px;font-size:11px;font-weight:600;cursor:pointer;">Stop</button>
+              ? `<button type="button" onclick="window.playLiveSpace('${escapeHtml(r.spaceId || r.id || '')}', '${escapeHtml((r.title || 'Live Space').replace(/'/g, ''))}', '${escapeHtml(r.hostHandle || '')}', ${started})" style="background:rgba(56,189,248,0.22);color:#e0f2fe;border:1px solid rgba(56,189,248,0.5);border-radius:999px;padding:5px 12px;font-size:11.5px;font-weight:700;cursor:pointer;">▶ Listen</button>`
+              : `<button type="button" disabled title="No captured audio yet" style="background:rgba(255,255,255,0.08);color:#9ca3af;border:1px solid rgba(255,255,255,0.14);border-radius:999px;padding:5px 11px;font-size:11px;font-weight:600;cursor:not-allowed;">No audio yet</button>`}
+            <button type="button" onclick="window.stopLiveRecording('${escapeHtml(r.spaceId || r.id || '')}', this)" style="background:rgba(239,68,68,0.22);color:#fecaca;border:1px solid rgba(239,68,68,0.5);border-radius:999px;padding:5px 12px;font-size:11.5px;font-weight:700;cursor:pointer;">Stop</button>
           </div>
         </div>
-        <div class="meta" style="display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:8px;">
-          <span style="display:inline-flex;align-items:center;gap:6px;">
-            <img src="/api/avatar/${encodeURIComponent(String(r.hostHandle || "").replace(/^@/, ""))}" alt="@${escapeHtml(r.hostHandle)}" onerror="this.style.display='none';this.nextElementSibling.style.display='inline-flex';" style="width:28px;height:28px;border-radius:999px;object-fit:cover;flex-shrink:0;border:1px solid #374151;"><span style="display:none;width:28px;height:28px;border-radius:999px;align-items:center;justify-content:center;background:#1f2937;border:1px solid #374151;font-size:11px;font-weight:700;flex-shrink:0;">${escapeHtml((String(r.hostHandle || "?").replace(/^@/, ""))[0].toUpperCase())}</span>
-            <span>@${escapeHtml(r.hostHandle)}</span>
-          </span>
-          <span class="live-elapsed" data-started-at="${r.startedAt || (Date.now() - (r.elapsedSec || 0) * 1000)}">${fmtTime(r.elapsedSec)}</span>
-          ${r.crashProofBytes ? `<span>${fmtSize(r.crashProofBytes)}</span>` : `<span style="color:#9ca3af;font-size:12px;">No audio yet</span>`}
+        <div class="space-title" style="font-size:18px;font-weight:700;margin-bottom:4px;">${escapeHtml(r.title)}</div>
+        <div class="sv-waveform" aria-hidden="true">${waveBars}</div>
+        <div class="sv-live-inner-bar">
+          <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+            <img src="/api/avatar/${encodeURIComponent(cleanH)}" alt="@${escapeHtml(cleanH)}" onerror="this.style.display='none';this.nextElementSibling.style.display='inline-flex';" style="width:32px;height:32px;border-radius:999px;object-fit:cover;flex-shrink:0;border:1.5px solid rgba(56,189,248,0.65);"><span style="display:none;width:32px;height:32px;border-radius:999px;align-items:center;justify-content:center;background:rgba(56,189,248,0.22);border:1.5px solid rgba(56,189,248,0.65);font-size:12px;font-weight:700;flex-shrink:0;">${escapeHtml((cleanH || '?')[0].toUpperCase())}</span>
+            <div style="min-width:0;">
+              <div style="font-size:13px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">@${escapeHtml(cleanH || 'host')} <span style="font-weight:500;color:var(--muted);">— LIVE CAPTURE</span></div>
+              <div style="font-size:11.5px;color:var(--muted);">${r.crashProofBytes ? `${fmtSize(r.crashProofBytes)} saved • Crash-proof buffer` : 'Waiting for audio stream…'}</div>
+            </div>
+          </div>
         </div>
-      </div>`).join('');
+      </div>`;
+    }).join('');
+    activeList.innerHTML = heroHtml;
+    if (libHero) libHero.innerHTML = heroHtml;
   }
 
   document.getElementById('sysInfo').textContent =
@@ -301,6 +346,9 @@ function minimizePlayer() {
   saveProgress(true);
   document.getElementById('playerSheet').classList.remove('open');
   document.getElementById('miniTitle').textContent = (currentSpace && currentSpace.title) || 'Now Playing';
+  const mh = document.getElementById('miniHost');
+  if (mh) mh.textContent = currentSpace && currentSpace.hostHandle ? `@${currentSpace.hostHandle} • NOW PLAYING` : 'NOW PLAYING';
+  setAvatarElement('miniAvatar', 'miniFallback', currentSpace ? currentSpace.hostHandle : '');
   document.getElementById('miniPlayer').classList.add('open');
   document.body.classList.add('has-mini');
   syncMiniToggle();
@@ -889,7 +937,7 @@ if (!window._svLiveElapsedTimer) {
       const startedAt = Number(el.getAttribute("data-started-at"));
       if (!Number.isFinite(startedAt) || startedAt <= 0) return;
       const elapsedSec = Math.max(0, Math.floor((Date.now() - startedAt) / 1000));
-      el.textContent = "Elapsed: " + fmtTime(elapsedSec);
+      el.textContent = fmtTime(elapsedSec);
     });
   }, 1000);
 }

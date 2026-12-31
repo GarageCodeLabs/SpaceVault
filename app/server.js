@@ -212,6 +212,15 @@ function startCrashProofCapture(spaceId, playlistUrl) {
           await ingestFile(outM4a);
         }
         if (fs.existsSync(tsFile)) fs.unlinkSync(tsFile);
+        if (process.env.AUTO_TRANSCRIBE === 'true' && process.env.GROQ_API_KEY) {
+          const sp = state.spaces[spaceId];
+          const hasAudioNow = sp && sp.audioFile && fs.existsSync(sp.audioFile);
+          const hasCaptionsNow = sp && sp.captionFile && fs.existsSync(sp.captionFile);
+          if (hasAudioNow && !hasCaptionsNow) {
+            console.log(`[transcribe] Auto-queuing ${spaceId} (no native captions found)`);
+            enqueueSpaceTranscription(spaceId);
+          }
+        }
       } catch (e) {
         console.error(`[live-ts] Recovery failed for ${spaceId}:`, e.message);
       } finally {
@@ -411,7 +420,18 @@ async function ingestFile(filePath) {
     if (['.m4a', '.mp3', '.aac'].includes(ext)) {
       const size = fs.statSync(filePath).size;
       if (size < 1024) return;
+      const isRecovered = filePath.endsWith('_recovered.m4a');
+      if (isRecovered && existing.audioFile && !existing.audioFile.endsWith('_recovered.m4a') && fs.existsSync(existing.audioFile)) {
+        try { fs.unlinkSync(filePath); console.log(`[live-ts] Removed duplicate recovered backup: ${path.basename(filePath)}`); } catch (_) {}
+        return;
+      }
       existing.audioFile = filePath;
+      if (!isRecovered) {
+        const recPath = path.join(DOWNLOADS_DIR, `${spaceId}_recovered.m4a`);
+        if (recPath !== filePath && fs.existsSync(recPath)) {
+          try { fs.unlinkSync(recPath); console.log(`[live-ts] Removed duplicate recovered backup: ${path.basename(recPath)}`); } catch (_) {}
+        }
+      }
       existing.duration = await probeDuration(filePath);
       activeRecordings.delete(spaceId);
       sendNotification({
@@ -1021,6 +1041,162 @@ app.put('/api/spaces/:id/progress', (req, res) => {
   if (typeof req.body.playbackRate === 'number') space.playbackRate = req.body.playbackRate;
   saveState();
   res.json({ ok: true });
+});
+
+// ---------- Groq Whisper Auto-Transcription ----------
+const GROQ_CHUNK_SECONDS = 600; // 20 min -> ~4.8 MB at 32 kbps mono MP3
+const GROQ_TRANSCRIBE_URL = "https://api.groq.com/openai/v1/audio/transcriptions";
+const txQueue = [];
+const txInQueue = new Set();
+let txRunning = false;
+
+function splitAudioForGroq(audioPath, tmpDir) {
+  const { spawn: _spawn } = require("child_process");
+  return new Promise((resolve, reject) => {
+    const outPattern = path.join(tmpDir, "chunk_%03d.mp3");
+    const args = [
+      "-hide_banner", "-loglevel", "error",
+      "-threads", "1",
+      "-i", audioPath,
+      "-vn", "-ac", "1", "-ar", "16000", "-b:a", "32k",
+      "-f", "segment", "-segment_time", String(GROQ_CHUNK_SECONDS),
+      "-reset_timestamps", "1",
+      outPattern
+    ];
+    const ff = _spawn("ffmpeg", args);
+    let stderr = "";
+    ff.stderr.on("data", d => { stderr += d.toString(); });
+    ff.on("error", reject);
+    ff.on("close", code => {
+      if (code !== 0) return reject(new Error(`ffmpeg split failed (${code}): ${stderr.trim()}`));
+      const files = fs.readdirSync(tmpDir)
+        .filter(f => f.startsWith("chunk_") && f.endsWith(".mp3"))
+        .sort()
+        .map(f => path.join(tmpDir, f));
+      resolve(files);
+    });
+  });
+}
+
+async function callGroqWhisper(chunkPath, apiKey, model, attempt = 1) {
+  const buf = fs.readFileSync(chunkPath);
+  const form = new FormData();
+  form.append("file", new Blob([buf], { type: "audio/mpeg" }), path.basename(chunkPath));
+  form.append("model", model);
+  form.append("response_format", "verbose_json");
+  form.append("timestamp_granularities[]", "segment");
+
+  const res = await fetch(GROQ_TRANSCRIBE_URL, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${apiKey}` },
+    body: form,
+    signal: AbortSignal.timeout(120000)
+  });
+
+  if (res.status === 429 && attempt <= 4) {
+    const retryAfter = Number(res.headers.get("retry-after")) || (15 * attempt);
+    console.log(`[transcribe] Groq 429 rate limit on ${path.basename(chunkPath)} — waiting ${retryAfter}s (attempt ${attempt}/4)`);
+    await new Promise(r => setTimeout(r, retryAfter * 1000));
+    return callGroqWhisper(chunkPath, apiKey, model, attempt + 1);
+  }
+  if (!res.ok) {
+    const errText = await res.text().catch(() => "");
+    throw new Error(`Groq HTTP ${res.status}: ${errText.slice(0, 300)}`);
+  }
+  return res.json();
+}
+
+async function runSpaceTranscription(spaceId) {
+  const apiKey = process.env.GROQ_API_KEY;
+  if (!apiKey) throw new Error("GROQ_API_KEY is not configured");
+  const space = state.spaces[spaceId];
+  if (!space || !space.audioFile || !fs.existsSync(space.audioFile)) {
+    throw new Error("Space audio file not found");
+  }
+
+  const _os = require("os");
+  const model = process.env.GROQ_WHISPER_MODEL || "whisper-large-v3-turbo";
+  const baseNoExt = space.audioFile.replace(/\.m4a$/i, "");
+  const outTxt = `${baseNoExt} CC.txt`;
+  const tmpDir = fs.mkdtempSync(path.join(_os.tmpdir(), `sv_tx_${spaceId}_`));
+
+  try {
+    console.log(`[transcribe] Splitting ${path.basename(space.audioFile)} into ${Math.round(GROQ_CHUNK_SECONDS / 60)}m chunks...`);
+    const chunks = await splitAudioForGroq(space.audioFile, tmpDir);
+    if (!chunks.length) throw new Error("ffmpeg produced 0 audio chunks");
+
+    const lines = [];
+    for (let i = 0; i < chunks.length; i++) {
+      console.log(`[transcribe] ${spaceId}: chunk ${i + 1}/${chunks.length} -> Groq (${model})`);
+      const data = await callGroqWhisper(chunks[i], apiKey, model);
+      const offsetSec = i * GROQ_CHUNK_SECONDS;
+
+      if (Array.isArray(data.segments) && data.segments.length) {
+        for (const seg of data.segments) {
+          const text = (seg.text || "").replace(/\s+/g, " ").trim();
+          if (!text) continue;
+          const s = Math.max(0, Math.floor(offsetSec + Number(seg.start || 0)));
+          const hh = String(Math.floor(s / 3600)).padStart(2, "0");
+          const mm = String(Math.floor((s % 3600) / 60)).padStart(2, "0");
+          const ss = String(s % 60).padStart(2, "0");
+          lines.push(`[${hh}:${mm}:${ss}] Speaker: ${text}`);
+        }
+      } else if (data.text && data.text.trim()) {
+        const s = Math.max(0, Math.floor(offsetSec));
+        const hh = String(Math.floor(s / 3600)).padStart(2, "0");
+        const mm = String(Math.floor((s % 3600) / 60)).padStart(2, "0");
+        const ss = String(s % 60).padStart(2, "0");
+        lines.push(`[${hh}:${mm}:${ss}] Speaker: ${data.text.trim()}`);
+      }
+    }
+
+    if (!lines.length) throw new Error("Groq returned empty transcript");
+    fs.writeFileSync(outTxt, lines.join("\n") + "\n", "utf8");
+    space.captionFile = outTxt;
+    saveState();
+    console.log(`[transcribe] Done ${spaceId}: saved ${lines.length} lines -> ${path.basename(outTxt)}`);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+function enqueueSpaceTranscription(spaceId) {
+  if (txInQueue.has(spaceId)) return { queued: false, reason: "already_queued" };
+  txInQueue.add(spaceId);
+  txQueue.push(spaceId);
+  drainTxQueue();
+  return { queued: true, position: txQueue.length };
+}
+
+async function drainTxQueue() {
+  if (txRunning) return;
+  txRunning = true;
+  while (txQueue.length) {
+    const id = txQueue.shift();
+    try {
+      await runSpaceTranscription(id);
+    } catch (err) {
+      console.error(`[transcribe] Failed ${id}:`, err.message);
+    } finally {
+      txInQueue.delete(id);
+    }
+  }
+  txRunning = false;
+}
+
+app.get("/api/transcription/status", (req, res) => {
+  res.json({ running: txRunning, queuedIds: Array.from(txInQueue), configured: Boolean(process.env.GROQ_API_KEY) });
+});
+
+app.post("/api/spaces/:id/transcribe", (req, res) => {
+  if (!process.env.GROQ_API_KEY) return res.status(400).json({ error: "GROQ_API_KEY not configured" });
+  const space = state.spaces[req.params.id];
+  if (!space) return res.status(404).json({ error: "Space not found" });
+  if (!space.audioFile || !fs.existsSync(space.audioFile)) {
+    return res.status(400).json({ error: "Audio file not found" });
+  }
+  const result = enqueueSpaceTranscription(req.params.id);
+  res.status(202).json({ ok: true, ...result });
 });
 
 app.post('/api/spaces/:id/summarize', async (req, res) => {
