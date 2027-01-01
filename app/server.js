@@ -18,6 +18,50 @@ const chokidar = require('chokidar');
 
 const PORT = Number(process.env.PORT || 3847);
 const DATA_DIR = path.resolve(process.env.DATA_DIR || '/app/data');
+const SETTINGS_FILE = path.join(DATA_DIR, 'settings.json');
+const SECRET_SETTING_KEYS = ['TWITTER_AUTH_TOKEN', 'TWITTER_CSRF_TOKEN', 'GROQ_API_KEY', 'AI_API_KEY', 'UNAVATAR_API_KEY'];
+const PLAIN_SETTING_KEYS = ['GROQ_WHISPER_MODEL', 'AUTO_TRANSCRIBE', 'AI_API_URL', 'AI_MODEL', 'AUTO_SUMMARIZE', 'NTFY_TOPIC', 'MAX_MANUAL_RECORDINGS'];
+const ALL_SETTING_KEYS = [...SECRET_SETTING_KEYS, ...PLAIN_SETTING_KEYS];
+const BASE_ENV = {};
+for (const k of ALL_SETTING_KEYS) {
+  if (process.env[k] !== undefined) BASE_ENV[k] = process.env[k];
+}
+
+function loadSettingsFile() {
+  try {
+    if (!fs.existsSync(SETTINGS_FILE)) return {};
+    const raw = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'));
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+    const out = {};
+    for (const k of ALL_SETTING_KEYS) {
+      if (typeof raw[k] === 'string' && raw[k].trim() !== '') out[k] = raw[k].trim();
+    }
+    return out;
+  } catch (e) {
+    console.error('[settings] Failed to read settings.json:', e.message);
+    return {};
+  }
+}
+
+function applySettingsToEnv(overrides) {
+  for (const k of ALL_SETTING_KEYS) {
+    if (overrides[k] !== undefined && overrides[k] !== '') {
+      process.env[k] = overrides[k];
+    } else if (BASE_ENV[k] !== undefined) {
+      process.env[k] = BASE_ENV[k];
+    } else {
+      delete process.env[k];
+    }
+  }
+}
+
+function saveSettingsFile(obj) {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.writeFileSync(SETTINGS_FILE, JSON.stringify(obj, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 });
+  try { fs.chmodSync(SETTINGS_FILE, 0o600); } catch (_) {}
+}
+
+applySettingsToEnv(loadSettingsFile());
 const DOWNLOADS_DIR = path.join(DATA_DIR, 'downloads');
 const LIVE_DIR = path.join(DATA_DIR, 'live');
 const LOGS_DIR = path.join(DATA_DIR, 'logs');
@@ -927,6 +971,59 @@ function evictStalledZeroByteRecordings(now = Date.now()) {
     }
   }
 }
+
+app.get('/api/settings', (req, res) => {
+  const saved = loadSettingsFile();
+  const secrets = {};
+  for (const k of SECRET_SETTING_KEYS) {
+    secrets[k] = {
+      configured: Boolean(process.env[k]),
+      source: saved[k] ? 'ui' : (BASE_ENV[k] ? 'env' : 'none')
+    };
+  }
+  const values = {};
+  for (const k of PLAIN_SETTING_KEYS) {
+    values[k] = process.env[k] || '';
+  }
+  res.json({ secrets, values });
+});
+
+app.post('/api/settings', (req, res) => {
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const current = loadSettingsFile();
+  const prevAuth = process.env.TWITTER_AUTH_TOKEN || '';
+  const prevCsrf = process.env.TWITTER_CSRF_TOKEN || '';
+
+  const clearKeys = Array.isArray(body.clearKeys) ? body.clearKeys : [];
+  for (const k of clearKeys) {
+    if (ALL_SETTING_KEYS.includes(k)) delete current[k];
+  }
+
+  for (const k of SECRET_SETTING_KEYS) {
+    if (typeof body[k] === 'string' && body[k].trim() !== '') {
+      current[k] = body[k].trim();
+    }
+  }
+
+  for (const k of PLAIN_SETTING_KEYS) {
+    if (body[k] !== undefined) {
+      const val = String(body[k]).trim();
+      if (val === '') delete current[k];
+      else current[k] = val;
+    }
+  }
+
+  saveSettingsFile(current);
+  applySettingsToEnv(current);
+
+  const cookiesChanged = (process.env.TWITTER_AUTH_TOKEN || '') !== prevAuth || (process.env.TWITTER_CSRF_TOKEN || '') !== prevCsrf;
+  if (cookiesChanged) {
+    pushLog('X cookies updated via Settings. Restarting crawler...');
+    restartCrawler();
+  }
+
+  res.json({ ok: true, cookiesChanged });
+});
 
 app.get('/api/status', async (_req, res) => {
   evictStalledZeroByteRecordings();
