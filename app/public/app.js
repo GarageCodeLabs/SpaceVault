@@ -225,10 +225,8 @@ async function loadAccounts() {
     <div class="card between">
       <div>
         <div class="space-title" style="margin:0;">@${escapeHtml(a.username)}</div>
-        <div class="meta" style="margin-top:4px;">${a.mode === 'host_only' ? 'Host Only' : 'Host + Guest'}</div>
       </div>
       <div class="row">
-        <button class="small" onclick="toggleMode('${a.username}', '${a.mode === 'host_only' ? 'any' : 'host_only'}')">Switch Mode</button>
         <button class="small danger" onclick="removeAccount('${a.username}')">Remove</button>
       </div>
     </div>`).join('');
@@ -236,7 +234,7 @@ async function loadAccounts() {
 
 async function addAccount() {
   const input = document.getElementById('newAccount');
-  const mode = document.getElementById('newAccountMode').value;
+  const mode = 'any';
   const res = await fetch('/api/accounts', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
