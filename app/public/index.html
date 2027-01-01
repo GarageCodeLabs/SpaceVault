@@ -1267,14 +1267,21 @@
           }
         });
         const v = data.values || {};
+        window._svSettingsInitial = {};
         ['GROQ_WHISPER_MODEL', 'AI_API_URL', 'AI_MODEL', 'NTFY_TOPIC', 'MAX_MANUAL_RECORDINGS'].forEach((k) => {
           const el = document.getElementById('sv-set-' + k);
-          if (el) el.value = v[k] || '';
+          const initVal = v[k] || '';
+          if (el) el.value = initVal;
+          window._svSettingsInitial[k] = initVal;
         });
         const at = document.getElementById('sv-set-AUTO_TRANSCRIBE');
-        if (at) at.checked = String(v.AUTO_TRANSCRIBE).toLowerCase() === 'true';
+        const atInit = String(v.AUTO_TRANSCRIBE).toLowerCase() === 'true';
+        if (at) at.checked = atInit;
+        window._svSettingsInitial.AUTO_TRANSCRIBE = atInit ? 'true' : 'false';
         const as = document.getElementById('sv-set-AUTO_SUMMARIZE');
-        if (as) as.checked = String(v.AUTO_SUMMARIZE).toLowerCase() !== 'false';
+        const asInit = String(v.AUTO_SUMMARIZE).toLowerCase() !== 'false';
+        if (as) as.checked = asInit;
+        window._svSettingsInitial.AUTO_SUMMARIZE = asInit ? 'true' : 'false';
         msg.textContent = '';
       } catch (e) {
         msg.textContent = 'Failed to load settings: ' + e.message;
@@ -1286,17 +1293,28 @@
     }
     async function saveIntegrationsSettings() {
       const msg = document.getElementById('sv-settings-msg');
-      msg.textContent = 'Saving...';
+      const init = window._svSettingsInitial || {};
       const payload = {};
       ['TWITTER_AUTH_TOKEN', 'TWITTER_CSRF_TOKEN', 'GROQ_API_KEY', 'AI_API_KEY', 'UNAVATAR_API_KEY'].forEach((k) => {
         const val = (document.getElementById('sv-set-' + k)?.value || '').trim();
         if (val) payload[k] = val;
       });
       ['GROQ_WHISPER_MODEL', 'AI_API_URL', 'AI_MODEL', 'NTFY_TOPIC', 'MAX_MANUAL_RECORDINGS'].forEach((k) => {
-        payload[k] = (document.getElementById('sv-set-' + k)?.value || '').trim();
+        const val = (document.getElementById('sv-set-' + k)?.value || '').trim();
+        if (val !== (init[k] ?? '')) payload[k] = val;
       });
-      payload.AUTO_TRANSCRIBE = document.getElementById('sv-set-AUTO_TRANSCRIBE')?.checked ? 'true' : 'false';
-      payload.AUTO_SUMMARIZE = document.getElementById('sv-set-AUTO_SUMMARIZE')?.checked ? 'true' : 'false';
+      const atVal = document.getElementById('sv-set-AUTO_TRANSCRIBE')?.checked ? 'true' : 'false';
+      if (atVal !== init.AUTO_TRANSCRIBE) payload.AUTO_TRANSCRIBE = atVal;
+      const asVal = document.getElementById('sv-set-AUTO_SUMMARIZE')?.checked ? 'true' : 'false';
+      if (asVal !== init.AUTO_SUMMARIZE) payload.AUTO_SUMMARIZE = asVal;
+
+      if (Object.keys(payload).length === 0) {
+        msg.style.color = 'var(--muted)';
+        msg.textContent = 'No changes to save.';
+        return;
+      }
+      msg.style.color = 'var(--muted)';
+      msg.textContent = 'Saving...';
       try {
         const res = await fetch('/api/settings', {
           method: 'POST',
@@ -1306,8 +1324,12 @@
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || 'Save failed');
         msg.style.color = '#4ade80';
-        msg.textContent = data.cookiesChanged ? 'Saved! Crawler restarted with new cookies.' : 'Saved!';
-        setTimeout(() => { msg.style.color = 'var(--muted)'; closeIntegrationsModal(); }, 900);
+        if (data.aiKeyCleared) {
+          msg.textContent = 'Saved! AI URL changed — AI key was cleared; please re-enter it.';
+        } else {
+          msg.textContent = data.cookiesChanged ? 'Saved! Crawler restarted with new cookies.' : 'Saved!';
+        }
+        setTimeout(() => { msg.style.color = 'var(--muted)'; closeIntegrationsModal(); }, data.aiKeyCleared ? 1800 : 900);
       } catch (e) {
         msg.style.color = '#f87171';
         msg.textContent = 'Error: ' + e.message;

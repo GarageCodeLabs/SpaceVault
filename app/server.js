@@ -27,26 +27,32 @@ for (const k of ALL_SETTING_KEYS) {
   if (process.env[k] !== undefined) BASE_ENV[k] = process.env[k];
 }
 
-function loadSettingsFile() {
+function loadSettingsFile({ strict = false } = {}) {
   try {
     if (!fs.existsSync(SETTINGS_FILE)) return {};
     const raw = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'));
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      throw new Error('settings.json must be a JSON object');
+    }
     const out = {};
     for (const k of ALL_SETTING_KEYS) {
       if (typeof raw[k] === 'string' && raw[k].trim() !== '') out[k] = raw[k].trim();
     }
     return out;
   } catch (e) {
+    if (strict) throw e;
     console.error('[settings] Failed to read settings.json:', e.message);
     return {};
   }
 }
 
 function applySettingsToEnv(overrides) {
+  const aiUrlOverridden = Boolean(overrides.AI_API_URL && overrides.AI_API_URL !== (BASE_ENV.AI_API_URL || ''));
   for (const k of ALL_SETTING_KEYS) {
     if (overrides[k] !== undefined && overrides[k] !== '') {
       process.env[k] = overrides[k];
+    } else if (k === 'AI_API_KEY' && aiUrlOverridden) {
+      delete process.env[k];
     } else if (BASE_ENV[k] !== undefined) {
       process.env[k] = BASE_ENV[k];
     } else {
@@ -57,7 +63,10 @@ function applySettingsToEnv(overrides) {
 
 function saveSettingsFile(obj) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
-  fs.writeFileSync(SETTINGS_FILE, JSON.stringify(obj, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 });
+  const tmpFile = path.join(DATA_DIR, `.settings.json.tmp.${process.pid}.${Date.now()}`);
+  fs.writeFileSync(tmpFile, JSON.stringify(obj, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 });
+  try { fs.chmodSync(tmpFile, 0o600); } catch (_) {}
+  fs.renameSync(tmpFile, SETTINGS_FILE);
   try { fs.chmodSync(SETTINGS_FILE, 0o600); } catch (_) {}
 }
 
@@ -973,12 +982,13 @@ function evictStalledZeroByteRecordings(now = Date.now()) {
 }
 
 app.get('/api/settings', (req, res) => {
+  res.set('Cache-Control', 'no-store');
   const saved = loadSettingsFile();
   const secrets = {};
   for (const k of SECRET_SETTING_KEYS) {
     secrets[k] = {
       configured: Boolean(process.env[k]),
-      source: saved[k] ? 'ui' : (BASE_ENV[k] ? 'env' : 'none')
+      source: saved[k] ? 'ui' : (process.env[k] && BASE_ENV[k] ? 'env' : 'none')
     };
   }
   const values = {};
@@ -989,31 +999,96 @@ app.get('/api/settings', (req, res) => {
 });
 
 app.post('/api/settings', (req, res) => {
-  const body = req.body && typeof req.body === 'object' ? req.body : {};
-  const current = loadSettingsFile();
+  const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : null;
+  if (!body) return res.status(400).json({ error: 'Invalid JSON body' });
+
+  let current;
+  try {
+    current = loadSettingsFile({ strict: true });
+  } catch (e) {
+    return res.status(500).json({ error: 'Existing settings.json is corrupt; refusing to overwrite.' });
+  }
+
   const prevAuth = process.env.TWITTER_AUTH_TOKEN || '';
   const prevCsrf = process.env.TWITTER_CSRF_TOKEN || '';
+  const prevAiUrl = process.env.AI_API_URL || '';
+  const hadUiAiKey = Boolean(current.AI_API_KEY);
+  const ctrlRe = /[\x00-\x1f\x7f]/;
+
+  const validateStr = (key, raw) => {
+    const val = String(raw).trim();
+    if (val.length > 2000) return { error: `${key} exceeds maximum length of 2000 characters` };
+    if (ctrlRe.test(val)) return { error: `${key} contains invalid control characters` };
+    return { val };
+  };
 
   const clearKeys = Array.isArray(body.clearKeys) ? body.clearKeys : [];
   for (const k of clearKeys) {
     if (ALL_SETTING_KEYS.includes(k)) delete current[k];
   }
 
+  let newAiKeyProvided = false;
   for (const k of SECRET_SETTING_KEYS) {
-    if (typeof body[k] === 'string' && body[k].trim() !== '') {
-      current[k] = body[k].trim();
+    if (body[k] !== undefined && body[k] !== null && String(body[k]).trim() !== '') {
+      const check = validateStr(k, body[k]);
+      if (check.error) return res.status(400).json({ error: check.error });
+      current[k] = check.val;
+      if (k === 'AI_API_KEY') newAiKeyProvided = true;
     }
   }
 
   for (const k of PLAIN_SETTING_KEYS) {
-    if (body[k] !== undefined) {
-      const val = String(body[k]).trim();
-      if (val === '') delete current[k];
-      else current[k] = val;
+    if (!Object.prototype.hasOwnProperty.call(body, k)) continue;
+    const check = validateStr(k, body[k] ?? '');
+    if (check.error) return res.status(400).json({ error: check.error });
+    const val = check.val;
+
+    if (val === '') {
+      delete current[k];
+      continue;
+    }
+    if (k === 'AI_API_URL') {
+      try {
+        const u = new URL(val);
+        if (u.protocol !== 'http:' && u.protocol !== 'https:') {
+          return res.status(400).json({ error: 'AI_API_URL must use http:// or https://' });
+        }
+      } catch (_) {
+        return res.status(400).json({ error: 'AI_API_URL must be a valid http(s) URL' });
+      }
+    } else if (k === 'AUTO_TRANSCRIBE' || k === 'AUTO_SUMMARIZE') {
+      const low = val.toLowerCase();
+      if (low !== 'true' && low !== 'false') {
+        return res.status(400).json({ error: `${k} must be "true" or "false"` });
+      }
+      current[k] = low;
+      continue;
+    } else if (k === 'MAX_MANUAL_RECORDINGS') {
+      if (!/^\d+$/.test(val)) {
+        return res.status(400).json({ error: 'MAX_MANUAL_RECORDINGS must be an integer between 1 and 50' });
+      }
+      const n = Number(val);
+      if (n < 1 || n > 50) {
+        return res.status(400).json({ error: 'MAX_MANUAL_RECORDINGS must be between 1 and 50' });
+      }
+    }
+    current[k] = val;
+  }
+
+  const nextAiUrl = current.AI_API_URL !== undefined ? current.AI_API_URL : (BASE_ENV.AI_API_URL || '');
+  let aiKeyCleared = false;
+  if (nextAiUrl !== prevAiUrl && !newAiKeyProvided) {
+    if (hadUiAiKey || BASE_ENV.AI_API_KEY) {
+      delete current.AI_API_KEY;
+      aiKeyCleared = true;
     }
   }
 
-  saveSettingsFile(current);
+  try {
+    saveSettingsFile(current);
+  } catch (e) {
+    return res.status(500).json({ error: 'Failed to save settings.json: ' + e.message });
+  }
   applySettingsToEnv(current);
 
   const cookiesChanged = (process.env.TWITTER_AUTH_TOKEN || '') !== prevAuth || (process.env.TWITTER_CSRF_TOKEN || '') !== prevCsrf;
@@ -1022,7 +1097,7 @@ app.post('/api/settings', (req, res) => {
     restartCrawler();
   }
 
-  res.json({ ok: true, cookiesChanged });
+  res.json({ ok: true, cookiesChanged, aiKeyCleared });
 });
 
 app.get('/api/status', async (_req, res) => {
