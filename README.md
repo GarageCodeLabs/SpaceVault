@@ -47,6 +47,21 @@ docker compose up -d --build
 
 *(Never commit your `.env` file, API keys, or session cookies to version control.)*
 
+## Install on Umbrel
+
+SpaceVault is available from the GarageCodeLabs Community App Store.
+
+1. On your Umbrel, open the **App Store**.
+2. Click the **⋯** menu (top right) → **Community App Stores**.
+3. Paste `https://github.com/GarageCodeLabs/umbrel-apps` and click **Add**.
+4. Open the **GarageCodeLabs** store and install **SpaceVault**.
+5. Open SpaceVault → **Settings** → **Integrations & API Keys** and enter the `auth_token` and `ct0` cookies from a **burner** X account. AI summary and Groq keys are optional.
+
+Notes:
+- Access is protected by your Umbrel login. Keep "Require Umbrel login" enabled, because SpaceVault doesn't use its own password on Umbrel.
+- Recordings and settings are stored in SpaceVault's app data on your Umbrel and survive restarts and updates.
+- Runs on both x86 and ARM (Raspberry Pi) Umbrels.
+
 ## Support SpaceVault
 
 SpaceVault is free and open-source under **AGPL-3.0**. If it saves you time or helps you archive your favorite Spaces, tips are appreciated:
