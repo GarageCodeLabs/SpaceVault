@@ -78,3 +78,8 @@ SpaceVault is an independent, open-source software tool developed and maintained
 ## Security & Remote Access
 
 By default, SpaceVault listens on `127.0.0.1:3847` with no login screen—ideal for localhost, Tailscale, or Umbrel (`app_proxy`). **Do not expose port 3847 directly to the public internet without protection.** If you put SpaceVault behind a public reverse proxy or Cloudflare Tunnel, set `APP_PASSWORD` in your `.env` file to enable the built-in login screen.
+
+### Reverse Proxy Notes
+
+- **Nginx:** Forward the original host header (`proxy_set_header Host $http_host;`) so CSRF origin checks pass.
+- **`TRUST_PROXY`:** Defaults to `loopback`. If running behind a Dockerized reverse proxy on a bridge network, set `TRUST_PROXY=1` (or your proxy CIDR) in `.env` so login rate limiting sees real client IPs.

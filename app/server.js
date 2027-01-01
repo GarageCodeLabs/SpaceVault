@@ -329,6 +329,7 @@ function writeCrawlerConfig() {
     }
   };
   fs.writeFileSync(CONFIG_FILE, yaml.dump(cfg), { encoding: 'utf8', mode: 0o600 });
+  try { fs.chmodSync(CONFIG_FILE, 0o600); } catch (_) {}
 }
 
 function inspectCrawlerLine(line) {
