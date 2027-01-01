@@ -82,4 +82,4 @@ By default, SpaceVault listens on `127.0.0.1:3847` with no login screen—ideal 
 ### Reverse Proxy Notes
 
 - **Nginx:** Forward the original host header (`proxy_set_header Host $http_host;`) so CSRF origin checks pass.
-- **`TRUST_PROXY`:** Defaults to `loopback`. If running behind a Dockerized reverse proxy on a bridge network, set `TRUST_PROXY=1` (or your proxy CIDR) in `.env` so login rate limiting sees real client IPs.
+- **`TRUST_PROXY`:** Defaults to `loopback`. If running behind a Dockerized reverse proxy on a bridge network, set `TRUST_PROXY=1` (or your proxy CIDR) in `.env` so login rate limiting sees real client IPs (only when the proxy is the sole way to reach SpaceVault and port 3847 is not exposed directly).
