@@ -24,6 +24,28 @@ const LOGS_DIR = path.join(DATA_DIR, 'logs');
 const STATE_FILE = path.join(DATA_DIR, 'state.json');
 const VAPID_FILE = path.join(DATA_DIR, 'vapid.json');
 const CONFIG_FILE = path.join(DATA_DIR, 'config.yaml');
+const AUTH_FILE = path.join(DATA_DIR, 'auth.json');
+
+function loadAuthSecrets() {
+  try {
+    if (fs.existsSync(AUTH_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(AUTH_FILE, 'utf8'));
+      if (parsed.sessionSecret && parsed.webhookToken) return parsed;
+    }
+  } catch (_) {}
+  const secrets = {
+    sessionSecret: crypto.randomBytes(32).toString('hex'),
+    webhookToken: crypto.randomBytes(24).toString('hex')
+  };
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.writeFileSync(AUTH_FILE, JSON.stringify(secrets, null, 2), { mode: 0o600 });
+  return secrets;
+}
+let authSecrets = loadAuthSecrets();
+function rotateSessionSecret() {
+  authSecrets.sessionSecret = crypto.randomBytes(32).toString('hex');
+  fs.writeFileSync(AUTH_FILE, JSON.stringify(authSecrets, null, 2), { mode: 0o600 });
+}
 
 for (const dir of [DATA_DIR, DOWNLOADS_DIR, LIVE_DIR, LOGS_DIR]) {
   fs.mkdirSync(dir, { recursive: true });
@@ -275,7 +297,7 @@ function writeCrawlerConfig() {
     webhooks: {
       discord: {
         active: true,
-        urls: [`http://127.0.0.1:${PORT}/api/hooks/discord`]
+        urls: [`http://127.0.0.1:${PORT}/api/hooks/discord?token=${authSecrets.webhookToken}`]
       }
     }
   };
@@ -598,7 +620,7 @@ function startWatcher() {
 // ---------- Express API ----------
 const app = express();
 app.disable('x-powered-by');
-app.set('trust proxy', 1);
+app.set('trust proxy', 'loopback');
 app.use(express.json({ limit: '2mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 
@@ -606,9 +628,6 @@ app.use(express.static(path.join(__dirname, 'public')));
 const APP_PASSWORD = String(process.env.APP_PASSWORD || '').trim();
 const SESSION_COOKIE = 'sv_session';
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
-const SESSION_SECRET = APP_PASSWORD
-  ? crypto.createHash('sha256').update(`spacevault-session-v1:${APP_PASSWORD}`).digest()
-  : null;
 const loginAttempts = new Map();
 
 function parseCookies(req) {
@@ -616,14 +635,18 @@ function parseCookies(req) {
   const raw = req.headers.cookie || '';
   for (const part of raw.split(';')) {
     const idx = part.indexOf('=');
-    if (idx > 0) out[part.slice(0, idx).trim()] = decodeURIComponent(part.slice(idx + 1).trim());
+    if (idx > 0) {
+      const k = part.slice(0, idx).trim();
+      const v = part.slice(idx + 1).trim();
+      try { out[k] = decodeURIComponent(v); } catch (_) { out[k] = v; }
+    }
   }
   return out;
 }
 
 function signSession(expMs) {
   const payload = String(expMs);
-  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('hex');
+  const sig = crypto.createHmac('sha256', authSecrets.sessionSecret).update(payload).digest('hex');
   return `${payload}.${sig}`;
 }
 
@@ -634,15 +657,18 @@ function isAuthenticated(req) {
   const [expStr, sig] = token.split('.');
   const exp = Number(expStr);
   if (!Number.isFinite(exp) || exp < Date.now()) return false;
-  const expected = crypto.createHmac('sha256', SESSION_SECRET).update(expStr).digest('hex');
+  const expected = crypto.createHmac('sha256', authSecrets.sessionSecret).update(expStr).digest('hex');
   const a = Buffer.from(sig || '', 'utf8');
   const b = Buffer.from(expected, 'utf8');
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-function isLoopback(req) {
-  const ip = req.socket?.remoteAddress || '';
-  return ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
+function hasValidWebhookToken(req) {
+  const supplied = String(req.query?.token || req.headers['x-webhook-token'] || '');
+  if (!supplied) return false;
+  const a = Buffer.from(supplied, 'utf8');
+  const b = Buffer.from(authSecrets.webhookToken, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
 app.get('/api/health', (req, res) => {
@@ -678,6 +704,7 @@ app.post('/api/auth/login', (req, res) => {
 });
 
 app.post('/api/auth/logout', (req, res) => {
+  if (APP_PASSWORD && isAuthenticated(req)) rotateSessionSecret();
   res.setHeader('Set-Cookie', `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
   return res.json({ ok: true });
 });
@@ -685,7 +712,7 @@ app.post('/api/auth/logout', (req, res) => {
 app.use('/api', (req, res, next) => {
   if (!APP_PASSWORD) return next();
   if (req.path === '/health' || req.path.startsWith('/auth/')) return next();
-  if (req.path === '/hooks/discord' && isLoopback(req)) return next();
+  if (req.path === '/hooks/discord' && hasValidWebhookToken(req)) return next();
   if (isAuthenticated(req)) return next();
   return res.status(401).json({ error: 'Authentication required' });
 });
@@ -1497,7 +1524,7 @@ app.get("/api/live/:spaceId/:seg", (req, res) => {
   const segPath = path.join(LIVE_HLS_ROOT, spaceId, seg);
   if (!fs.existsSync(segPath)) return res.status(404).end();
   res.setHeader("Content-Type", "video/mp2t");
-  res.setHeader("Cache-Control", "public, max-age=3600");
+  res.setHeader("Cache-Control", "private, max-age=3600");
   return res.sendFile(segPath);
 });
 // === End Live Time-Shifted HLS Playback ===
@@ -1661,6 +1688,9 @@ app.delete("/api/backups/all", (req, res) => {
 
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`[spacevault] Listening on http://0.0.0.0:${PORT}`);
+  if (!APP_PASSWORD) {
+    console.warn('[spacevault] WARNING: APP_PASSWORD is not set — web UI and API are unlocked. Fine for localhost/Tailscale/Umbrel; set APP_PASSWORD before exposing publicly.');
+  }
   startWatcher();
   restartCrawler();
 });

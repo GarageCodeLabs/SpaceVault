@@ -109,6 +109,7 @@ async function loadLibrary() {
 
 async function loadStatus() {
   const res = await fetch('/api/status');
+  if (!res.ok) return;
   const st = await res.json();
 
   const pill = document.getElementById('statusPill');

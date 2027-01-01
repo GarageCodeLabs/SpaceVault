@@ -1144,6 +1144,17 @@
   };
   origFetch("/api/auth/status").then(r => r.json()).then(d => {
     if (d.authRequired && !d.authenticated) showGate();
+    if (d.authRequired && d.authenticated) {
+      const btn = document.createElement("button");
+      btn.textContent = "Lock";
+      btn.title = "Sign out and revoke active sessions";
+      btn.style.cssText = "position:fixed;bottom:14px;right:14px;z-index:9000;padding:6px 12px;border-radius:999px;border:1px solid rgba(139,92,246,0.45);background:rgba(16,19,26,0.85);backdrop-filter:blur(10px);color:#cbd5e1;font-size:12px;font-weight:600;cursor:pointer;";
+      btn.onclick = async () => {
+        await origFetch("/api/auth/logout", { method: "POST" });
+        location.reload();
+      };
+      document.body.appendChild(btn);
+    }
   }).catch(() => {});
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
