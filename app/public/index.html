@@ -1118,5 +1118,50 @@
 <div id="svAppearanceModal" style="display:none;position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,0.72);align-items:center;justify-content:center;padding:16px;"><div style="width:100%;max-width:360px;background:#111827;color:#f3f4f6;border:1px solid #374151;border-radius:16px;overflow:hidden;box-shadow:0 20px 50px rgba(0,0,0,0.5);"><div style="display:flex;justify-content:space-between;align-items:center;padding:14px 16px;border-bottom:1px solid #1f2937;"><strong style="font-size:16px;">&#127912; Appearance</strong><button type="button" onclick="document.getElementById('svAppearanceModal').style.display='none';" style="background:#1f2937;color:#e5e7eb;border:1px solid #374151;border-radius:8px;padding:6px 10px;font-size:12px;cursor:pointer;">Close</button></div><div style="padding:14px 16px;display:grid;gap:10px;"><button type="button" class="sv-theme-opt" data-theme="ios-glass" style="justify-content:flex-start;padding:12px;"><span class="sv-swatch" style="background:linear-gradient(135deg,#38bdf8,#8b5cf6)"></span>iOS 18 Dynamic Glass</button><button type="button" class="sv-theme-opt" data-theme="classic" style="justify-content:flex-start;padding:12px;"><span class="sv-swatch" style="background:#8b5cf6"></span>Classic v0.1</button><button type="button" class="sv-theme-opt" data-theme="purple-glass" style="justify-content:flex-start;padding:12px;"><span class="sv-swatch" style="background:linear-gradient(135deg,#9b6dff,#c084fc)"></span>Purple Glass</button><button type="button" class="sv-theme-opt" data-theme="emerald" style="justify-content:flex-start;padding:12px;"><span class="sv-swatch" style="background:#1db954"></span>Emerald Dark</button><button type="button" class="sv-theme-opt" data-theme="ios-blue" style="justify-content:flex-start;padding:12px;"><span class="sv-swatch" style="background:#38bdf8"></span>iOS Slate Blue</button></div></div></div>
 <script>(function(){var K="spacevault_theme";function apply(t){if(!t||t==="classic"){document.body.removeAttribute("data-sv-theme");t="classic";}else{document.body.setAttribute("data-sv-theme",t);}var bs=document.querySelectorAll("#svAppearanceModal .sv-theme-opt");bs.forEach(function(b){b.classList.toggle("active",b.getAttribute("data-theme")===t);});try{localStorage.setItem(K,t);}catch(e){}}window.openAppearanceModal=function(){var m=document.getElementById("svAppearanceModal");if(m){m.style.display="flex";apply(localStorage.getItem(K)||"ios-glass");}};document.addEventListener("click",function(e){var b=e.target.closest("#svAppearanceModal .sv-theme-opt");if(b){apply(b.getAttribute("data-theme"));return;}var m=document.getElementById("svAppearanceModal");if(e.target===m)m.style.display="none";});apply(localStorage.getItem(K)||"ios-glass");})();</script>
 <script>(function(){document.addEventListener('click',function(e){const btn=e.target.closest('[data-tab="library"]');if(!btn)return;if(typeof svRenderLibraryBadge==='function')svRenderLibraryBadge(0);fetch('/api/spaces').then((r)=>r.ok?r.json():null).then((d)=>{if(d&&typeof svGetLibraryIds==='function')localStorage.setItem('spacevault_seen_library_ids',JSON.stringify(svGetLibraryIds(d)));}).catch(()=>{});});})();</script>
+
+<div id="svAuthGate" style="display:none;position:fixed;inset:0;z-index:99999;background:rgba(10,14,23,0.92);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);align-items:center;justify-content:center;padding:20px;">
+  <form id="svAuthForm" style="width:100%;max-width:360px;background:rgba(16,19,26,0.95);border:1px solid rgba(139,92,246,0.45);border-radius:18px;padding:28px 24px;box-shadow:0 20px 60px rgba(0,0,0,0.6);color:#fff;font-family:Inter,system-ui,sans-serif;">
+    <div style="font-size:20px;font-weight:700;margin-bottom:6px;background:linear-gradient(90deg,#38BDF8,#8B5CF6);-webkit-background-clip:text;-webkit-text-fill-color:transparent;">SpaceVault</div>
+    <div style="font-size:13px;color:#94a3b8;margin-bottom:18px;">Enter your password to unlock this vault.</div>
+    <input id="svAuthPass" type="password" autocomplete="current-password" placeholder="Password" required style="width:100%;box-sizing:border-box;padding:12px 14px;border-radius:10px;border:1px solid rgba(255,255,255,0.14);background:#0a0e17;color:#fff;font-size:15px;margin-bottom:12px;outline:none;" />
+    <div id="svAuthErr" style="display:none;color:#f87171;font-size:13px;margin-bottom:12px;"></div>
+    <button type="submit" style="width:100%;padding:12px;border:none;border-radius:10px;background:linear-gradient(90deg,#8B5CF6,#38BDF8);color:#fff;font-weight:600;font-size:15px;cursor:pointer;">Unlock</button>
+  </form>
+</div>
+<script>
+(function(){
+  const gate = document.getElementById("svAuthGate");
+  const form = document.getElementById("svAuthForm");
+  const pass = document.getElementById("svAuthPass");
+  const errEl = document.getElementById("svAuthErr");
+  function showGate(){ gate.style.display = "flex"; setTimeout(() => pass.focus(), 50); }
+  const origFetch = window.fetch;
+  window.fetch = async function(...args){
+    const res = await origFetch.apply(this, args);
+    const url = typeof args[0] === "string" ? args[0] : (args[0] && args[0].url) || "";
+    if (res.status === 401 && url.includes("/api/") && !url.includes("/api/auth/")) showGate();
+    return res;
+  };
+  origFetch("/api/auth/status").then(r => r.json()).then(d => {
+    if (d.authRequired && !d.authenticated) showGate();
+  }).catch(() => {});
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    errEl.style.display = "none";
+    const res = await origFetch("/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password: pass.value })
+    });
+    if (res.ok) { location.reload(); }
+    else {
+      const data = await res.json().catch(() => ({}));
+      errEl.textContent = data.error || "Invalid password";
+      errEl.style.display = "block";
+      pass.select();
+    }
+  });
+})();
+</script>
 </body>
 </html>

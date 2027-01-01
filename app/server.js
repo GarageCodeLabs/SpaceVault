@@ -10,6 +10,7 @@ const express = require('express');
 const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
+const crypto = require('crypto');
 const { spawn } = require('child_process');
 const yaml = require('js-yaml');
 const webpush = require('web-push');
@@ -597,8 +598,97 @@ function startWatcher() {
 // ---------- Express API ----------
 const app = express();
 app.disable('x-powered-by');
+app.set('trust proxy', 1);
 app.use(express.json({ limit: '2mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
+
+// ---------- Optional Password Auth & Health Check ----------
+const APP_PASSWORD = String(process.env.APP_PASSWORD || '').trim();
+const SESSION_COOKIE = 'sv_session';
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const SESSION_SECRET = APP_PASSWORD
+  ? crypto.createHash('sha256').update(`spacevault-session-v1:${APP_PASSWORD}`).digest()
+  : null;
+const loginAttempts = new Map();
+
+function parseCookies(req) {
+  const out = {};
+  const raw = req.headers.cookie || '';
+  for (const part of raw.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx > 0) out[part.slice(0, idx).trim()] = decodeURIComponent(part.slice(idx + 1).trim());
+  }
+  return out;
+}
+
+function signSession(expMs) {
+  const payload = String(expMs);
+  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('hex');
+  return `${payload}.${sig}`;
+}
+
+function isAuthenticated(req) {
+  if (!APP_PASSWORD) return true;
+  const token = parseCookies(req)[SESSION_COOKIE];
+  if (!token || !token.includes('.')) return false;
+  const [expStr, sig] = token.split('.');
+  const exp = Number(expStr);
+  if (!Number.isFinite(exp) || exp < Date.now()) return false;
+  const expected = crypto.createHmac('sha256', SESSION_SECRET).update(expStr).digest('hex');
+  const a = Buffer.from(sig || '', 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+function isLoopback(req) {
+  const ip = req.socket?.remoteAddress || '';
+  return ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
+}
+
+app.get('/api/health', (req, res) => {
+  res.json({ ok: true, authRequired: Boolean(APP_PASSWORD) });
+});
+
+app.get('/api/auth/status', (req, res) => {
+  res.json({ authRequired: Boolean(APP_PASSWORD), authenticated: isAuthenticated(req) });
+});
+
+app.post('/api/auth/login', (req, res) => {
+  if (!APP_PASSWORD) return res.json({ ok: true, authRequired: false });
+  const ip = req.ip || req.socket?.remoteAddress || 'unknown';
+  const now = Date.now();
+  const entry = loginAttempts.get(ip) || { count: 0, resetAt: now + 15 * 60 * 1000 };
+  if (now > entry.resetAt) { entry.count = 0; entry.resetAt = now + 15 * 60 * 1000; }
+  if (entry.count >= 10) {
+    return res.status(429).json({ error: 'Too many attempts. Try again in 15 minutes.' });
+  }
+  const supplied = String(req.body?.password || '');
+  const a = crypto.createHash('sha256').update(supplied).digest();
+  const b = crypto.createHash('sha256').update(APP_PASSWORD).digest();
+  if (!crypto.timingSafeEqual(a, b)) {
+    entry.count += 1;
+    loginAttempts.set(ip, entry);
+    return res.status(401).json({ error: 'Invalid password' });
+  }
+  loginAttempts.delete(ip);
+  const exp = now + SESSION_TTL_MS;
+  const secure = req.secure || req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
+  res.setHeader('Set-Cookie', `${SESSION_COOKIE}=${encodeURIComponent(signSession(exp))}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}${secure}`);
+  return res.json({ ok: true });
+});
+
+app.post('/api/auth/logout', (req, res) => {
+  res.setHeader('Set-Cookie', `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+  return res.json({ ok: true });
+});
+
+app.use('/api', (req, res, next) => {
+  if (!APP_PASSWORD) return next();
+  if (req.path === '/health' || req.path.startsWith('/auth/')) return next();
+  if (req.path === '/hooks/discord' && isLoopback(req)) return next();
+  if (isAuthenticated(req)) return next();
+  return res.status(401).json({ error: 'Authentication required' });
+});
 
 app.post('/api/hooks/discord', (req, res) => {
   const bodyStr = JSON.stringify(req.body || {});

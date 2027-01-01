@@ -74,3 +74,7 @@ SpaceVault is an independent, open-source software tool developed and maintained
 - **Terms of Service & Compliance:** Users are solely responsible for ensuring that their use of SpaceVault complies with all applicable local, state, national, and international laws, as well as the Terms of Service of X and any third-party APIs or AI providers connected to this software.
 - **Copyright & Content Rights:** Audio recordings, transcripts, and summaries generated with SpaceVault remain the property of their respective copyright holders and speakers. Users are solely responsible for obtaining any necessary permissions before recording, storing, redistributing, or publishing third-party audio or content.
 - **No Warranty:** This software is provided "as is," without warranty of any kind, express or implied. In no event shall GarageCodeLabs or its contributors be liable for any claims, damages, account suspensions, or other liabilities arising from the use or misuse of this software.
+
+## Security & Remote Access
+
+By default, SpaceVault listens on `127.0.0.1:3847` with no login screen—ideal for localhost, Tailscale, or Umbrel (`app_proxy`). **Do not expose port 3847 directly to the public internet without protection.** If you put SpaceVault behind a public reverse proxy or Cloudflare Tunnel, set `APP_PASSWORD` in your `.env` file to enable the built-in login screen.
