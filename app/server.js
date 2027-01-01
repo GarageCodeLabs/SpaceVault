@@ -879,7 +879,7 @@ app.post('/api/record/stop', express.json(), (req, res) => {
 });
 
 let diskCache = { ts: 0, value: null };
-async function getDiskStatus(targetPath = '/app/data') {
+async function getDiskStatus(targetPath = DATA_DIR) {
   const now = Date.now();
   if (diskCache.value && now - diskCache.ts < 60000) return diskCache.value;
   try {
@@ -946,7 +946,7 @@ app.get('/api/status', async (_req, res) => {
     };
   });
 
-  const disk = await getDiskStatus('/app/data');
+  const disk = await getDiskStatus(DATA_DIR);
   res.json({
     crawlerRunning: Boolean(crawlerProc),
     hasCookies: Boolean(process.env.TWITTER_AUTH_TOKEN && process.env.TWITTER_CSRF_TOKEN),
@@ -1546,7 +1546,7 @@ function stopLiveHls(spaceId) {
 app.get("/api/live/:spaceId/playlist.m3u8", (req, res) => {
   const spaceId = String(req.params.spaceId || "").replace(/[^A-Za-z0-9_-]/g, "");
   if (!spaceId) return res.status(400).end();
-  const tsFile = path.join("/app/data/live", `${spaceId}.ts`);
+  const tsFile = path.join(LIVE_DIR, `${spaceId}.ts`);
   if (!fs.existsSync(tsFile)) return res.status(404).json({ error: "Live recording not found" });
 
   const outDir = path.join(LIVE_HLS_ROOT, spaceId);
@@ -1602,9 +1602,9 @@ app.get("/api/live/:spaceId/:seg", (req, res) => {
 // === End Live Time-Shifted HLS Playback ===
 
 // === SpaceVault Backups Manager API ===
-const BACKUP_ROOT = "/app/backups";
+const BACKUP_ROOT = path.resolve(process.env.BACKUP_DIR || '/app/backups');
 const BACKUP_DOWNLOADS = require("path").join(BACKUP_ROOT, "downloads");
-const LIVE_DOWNLOADS = require("path").join("/app/data", "downloads");
+const LIVE_DOWNLOADS = path.join(DATA_DIR, "downloads");
 
 function listBackupM4aFiles() {
   const _fs = require("fs");
