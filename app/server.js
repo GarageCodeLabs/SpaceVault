@@ -494,11 +494,11 @@ function parseCaptions(space) {
       } catch (_) {}
     }
 
-    const m = line.match(/^\[?(\d{1,2}):(\d{2})(?::(\d{2}))?\]?\s*@?([^:]+):\s*(.+)$/);
+    const m = line.match(/^\[?(\d{1,2}):(\d{2})(?::(\d{2}))?\]?\s*(?:\|\s*)?@?([^:]+):\s*(.+)$/);
     if (m) {
       const a = Number(m[1]), b = Number(m[2]), c = m[3] ? Number(m[3]) : null;
       const startSec = c !== null ? a * 3600 + b * 60 + c : a * 60 + b;
-      const handle = m[4].trim();
+      const handle = m[4].replace(/^[\s|@]+/, "").trim();
       cues.push({ startSec, speakerName: handle, speakerHandle: handle, text: m[5].trim() });
     }
   }
@@ -674,15 +674,17 @@ app.post('/api/record/stop', express.json(), (req, res) => {
     activeRecordings.delete(key);
   }
 
-  // Fallback: kill any orphaned twspace-crawler/ffmpeg referencing this spaceId prefix
-  try {
-    const { execFileSync } = require("child_process");
-    const safePrefix = key.replace(/[^A-Za-z0-9]/g, "").slice(0, 13);
-    if (safePrefix.length >= 12) {
-      execFileSync("pkill", ["-TERM", "-f", safePrefix], { stdio: "ignore" });
-      stopped = true;
-    }
-  } catch (_) {}
+  // Fallback: only if no tracked PID was stopped, target orphaned ffmpeg for this spaceId
+  if (!stopped) {
+    try {
+      const { execFileSync } = require("child_process");
+      const safePrefix = key.replace(/[^A-Za-z0-9]/g, "").slice(0, 13);
+      if (safePrefix.length >= 12) {
+        execFileSync("pkill", ["-TERM", "-f", `ffmpeg.*${safePrefix}`], { stdio: "ignore" });
+        stopped = true;
+      }
+    } catch (_) {}
+  }
 
   return res.json({ ok: true, spaceId: key, stopped });
 });
@@ -1010,11 +1012,24 @@ app.get('/api/spaces/:id/audio', (req, res) => {
   const range = req.headers.range;
   const contentType = filePath.endsWith('.mp3') ? 'audio/mpeg' : 'audio/mp4';
 
-  if (range) {
-    const [startStr, endStr] = range.replace(/bytes=/, '').split('-');
-    const start = parseInt(startStr, 10);
-    const end = endStr ? parseInt(endStr, 10) : fileSize - 1;
-    if (start >= fileSize || end >= fileSize) {
+  if (range && fileSize > 0) {
+    const match = /^bytes=(\d*)-(\d*)$/.exec(range.trim());
+    if (!match) {
+      return res.status(416).set('Content-Range', `bytes */${fileSize}`).end();
+    }
+    let start, end;
+    if (match[1] === '' && match[2] !== '') {
+      const suffixLen = parseInt(match[2], 10);
+      if (!Number.isFinite(suffixLen) || suffixLen <= 0) {
+        return res.status(416).set('Content-Range', `bytes */${fileSize}`).end();
+      }
+      start = Math.max(0, fileSize - suffixLen);
+      end = fileSize - 1;
+    } else {
+      start = match[1] === '' ? 0 : parseInt(match[1], 10);
+      end = match[2] === '' ? fileSize - 1 : Math.min(parseInt(match[2], 10), fileSize - 1);
+    }
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start >= fileSize || start > end) {
       return res.status(416).set('Content-Range', `bytes */${fileSize}`).end();
     }
     res.writeHead(206, {
@@ -1023,14 +1038,20 @@ app.get('/api/spaces/:id/audio', (req, res) => {
       'Content-Length': end - start + 1,
       'Content-Type': contentType
     });
-    fs.createReadStream(filePath, { start, end }).pipe(res);
+    const stream = fs.createReadStream(filePath, { start, end });
+    stream.on('error', () => { if (!res.headersSent) res.status(500).end(); else res.end(); });
+    res.on('close', () => stream.destroy());
+    stream.pipe(res);
   } else {
     res.writeHead(200, {
       'Content-Length': fileSize,
       'Accept-Ranges': 'bytes',
       'Content-Type': contentType
     });
-    fs.createReadStream(filePath).pipe(res);
+    const stream = fs.createReadStream(filePath);
+    stream.on('error', () => { if (!res.headersSent) res.status(500).end(); else res.end(); });
+    res.on('close', () => stream.destroy());
+    stream.pipe(res);
   }
 });
 
