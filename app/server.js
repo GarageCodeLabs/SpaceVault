@@ -25,26 +25,53 @@ const STATE_FILE = path.join(DATA_DIR, 'state.json');
 const VAPID_FILE = path.join(DATA_DIR, 'vapid.json');
 const CONFIG_FILE = path.join(DATA_DIR, 'config.yaml');
 const AUTH_FILE = path.join(DATA_DIR, 'auth.json');
+const APP_PASSWORD = String(process.env.APP_PASSWORD || '').trim();
+
+function hashPasswordWithSalt(password, salt) {
+  if (!password) return '';
+  return crypto.scryptSync(password, salt, 32).toString('hex');
+}
+
+function saveAuthSecrets(secrets) {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.writeFileSync(AUTH_FILE, JSON.stringify(secrets, null, 2), { mode: 0o600 });
+}
 
 function loadAuthSecrets() {
+  let secrets = null;
   try {
     if (fs.existsSync(AUTH_FILE)) {
       const parsed = JSON.parse(fs.readFileSync(AUTH_FILE, 'utf8'));
-      if (parsed.sessionSecret && parsed.webhookToken) return parsed;
+      if (parsed.sessionSecret && parsed.webhookToken) secrets = parsed;
     }
   } catch (_) {}
-  const secrets = {
-    sessionSecret: crypto.randomBytes(32).toString('hex'),
-    webhookToken: crypto.randomBytes(24).toString('hex')
-  };
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  fs.writeFileSync(AUTH_FILE, JSON.stringify(secrets, null, 2), { mode: 0o600 });
+  let dirty = false;
+  if (!secrets) {
+    secrets = {
+      sessionSecret: crypto.randomBytes(32).toString('hex'),
+      webhookToken: crypto.randomBytes(24).toString('hex'),
+      passwordSalt: crypto.randomBytes(16).toString('hex'),
+      passwordHash: ''
+    };
+    dirty = true;
+  }
+  if (!secrets.passwordSalt) {
+    secrets.passwordSalt = crypto.randomBytes(16).toString('hex');
+    dirty = true;
+  }
+  const currentHash = hashPasswordWithSalt(APP_PASSWORD, secrets.passwordSalt);
+  if (secrets.passwordHash !== currentHash) {
+    secrets.sessionSecret = crypto.randomBytes(32).toString('hex');
+    secrets.passwordHash = currentHash;
+    dirty = true;
+  }
+  if (dirty) saveAuthSecrets(secrets);
   return secrets;
 }
 let authSecrets = loadAuthSecrets();
 function rotateSessionSecret() {
   authSecrets.sessionSecret = crypto.randomBytes(32).toString('hex');
-  fs.writeFileSync(AUTH_FILE, JSON.stringify(authSecrets, null, 2), { mode: 0o600 });
+  saveAuthSecrets(authSecrets);
 }
 
 for (const dir of [DATA_DIR, DOWNLOADS_DIR, LIVE_DIR, LOGS_DIR]) {
@@ -301,7 +328,7 @@ function writeCrawlerConfig() {
       }
     }
   };
-  fs.writeFileSync(CONFIG_FILE, yaml.dump(cfg), 'utf8');
+  fs.writeFileSync(CONFIG_FILE, yaml.dump(cfg), { encoding: 'utf8', mode: 0o600 });
 }
 
 function inspectCrawlerLine(line) {
@@ -620,15 +647,30 @@ function startWatcher() {
 // ---------- Express API ----------
 const app = express();
 app.disable('x-powered-by');
-app.set('trust proxy', 'loopback');
+const rawTrustProxy = String(process.env.TRUST_PROXY ?? 'loopback').trim();
+const trustProxyVal = rawTrustProxy === 'false' || rawTrustProxy === '0'
+  ? false
+  : rawTrustProxy === 'true'
+    ? true
+    : /^\d+$/.test(rawTrustProxy)
+      ? Number(rawTrustProxy)
+      : (rawTrustProxy || 'loopback');
+app.set('trust proxy', trustProxyVal);
 app.use(express.json({ limit: '2mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 
 // ---------- Optional Password Auth & Health Check ----------
-const APP_PASSWORD = String(process.env.APP_PASSWORD || '').trim();
 const SESSION_COOKIE = 'sv_session';
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const RATE_WINDOW_MS = 15 * 60 * 1000;
 const loginAttempts = new Map();
+const globalLoginAttempts = { count: 0, resetAt: 0 };
+
+function pruneLoginAttempts(now) {
+  for (const [k, v] of loginAttempts.entries()) {
+    if (now > v.resetAt) loginAttempts.delete(k);
+  }
+}
 
 function parseCookies(req) {
   const out = {};
@@ -663,12 +705,27 @@ function isAuthenticated(req) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
+function isLoopback(req) {
+  const ip = req.socket?.remoteAddress || '';
+  return ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
+}
+
 function hasValidWebhookToken(req) {
   const supplied = String(req.query?.token || req.headers['x-webhook-token'] || '');
   if (!supplied) return false;
   const a = Buffer.from(supplied, 'utf8');
   const b = Buffer.from(authSecrets.webhookToken, 'utf8');
   return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+function isValidOrigin(req) {
+  const origin = req.headers.origin;
+  if (!origin) return true;
+  try {
+    return new URL(origin).host === req.get('host');
+  } catch (_) {
+    return false;
+  }
 }
 
 app.get('/api/health', (req, res) => {
@@ -681,10 +738,19 @@ app.get('/api/auth/status', (req, res) => {
 
 app.post('/api/auth/login', (req, res) => {
   if (!APP_PASSWORD) return res.json({ ok: true, authRequired: false });
+  if (!isValidOrigin(req)) return res.status(403).json({ error: 'Forbidden origin' });
   const ip = req.ip || req.socket?.remoteAddress || 'unknown';
   const now = Date.now();
-  const entry = loginAttempts.get(ip) || { count: 0, resetAt: now + 15 * 60 * 1000 };
-  if (now > entry.resetAt) { entry.count = 0; entry.resetAt = now + 15 * 60 * 1000; }
+  pruneLoginAttempts(now);
+  if (now > globalLoginAttempts.resetAt) {
+    globalLoginAttempts.count = 0;
+    globalLoginAttempts.resetAt = now + RATE_WINDOW_MS;
+  }
+  if (globalLoginAttempts.count >= 50) {
+    return res.status(429).json({ error: 'Too many login attempts. Try again later.' });
+  }
+  const entry = loginAttempts.get(ip) || { count: 0, resetAt: now + RATE_WINDOW_MS };
+  if (now > entry.resetAt) { entry.count = 0; entry.resetAt = now + RATE_WINDOW_MS; }
   if (entry.count >= 10) {
     return res.status(429).json({ error: 'Too many attempts. Try again in 15 minutes.' });
   }
@@ -694,6 +760,7 @@ app.post('/api/auth/login', (req, res) => {
   if (!crypto.timingSafeEqual(a, b)) {
     entry.count += 1;
     loginAttempts.set(ip, entry);
+    globalLoginAttempts.count += 1;
     return res.status(401).json({ error: 'Invalid password' });
   }
   loginAttempts.delete(ip);
@@ -704,15 +771,19 @@ app.post('/api/auth/login', (req, res) => {
 });
 
 app.post('/api/auth/logout', (req, res) => {
+  if (!isValidOrigin(req)) return res.status(403).json({ error: 'Forbidden origin' });
   if (APP_PASSWORD && isAuthenticated(req)) rotateSessionSecret();
   res.setHeader('Set-Cookie', `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
   return res.json({ ok: true });
 });
 
 app.use('/api', (req, res, next) => {
+  if (req.path === '/hooks/discord' && hasValidWebhookToken(req) && isLoopback(req)) return next();
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) && !isValidOrigin(req)) {
+    return res.status(403).json({ error: 'Forbidden origin' });
+  }
   if (!APP_PASSWORD) return next();
   if (req.path === '/health' || req.path.startsWith('/auth/')) return next();
-  if (req.path === '/hooks/discord' && hasValidWebhookToken(req)) return next();
   if (isAuthenticated(req)) return next();
   return res.status(401).json({ error: 'Authentication required' });
 });
@@ -1422,7 +1493,7 @@ app.get("/api/avatar/:handle", async (req, res) => {
 
   if (fs.existsSync(filePath) && fs.statSync(filePath).size > 200) {
     res.setHeader("Content-Type", "image/jpeg");
-    res.setHeader("Cache-Control", "public, max-age=86400");
+    res.setHeader("Cache-Control", "private, max-age=86400");
     return fs.createReadStream(filePath).pipe(res);
   }
 
@@ -1439,7 +1510,7 @@ app.get("/api/avatar/:handle", async (req, res) => {
       if (buf.length < 200) continue;
       fs.writeFileSync(filePath, buf);
       res.setHeader("Content-Type", r.headers.get("content-type") || "image/jpeg");
-      res.setHeader("Cache-Control", "public, max-age=86400");
+      res.setHeader("Cache-Control", "private, max-age=86400");
       return res.send(buf);
     } catch (_) {}
   }
@@ -1452,7 +1523,7 @@ app.get("/api/avatar/:handle", async (req, res) => {
   const initials = (handle.slice(0, 2) || "SV").toUpperCase();
   const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="#1f2937"/><text x="128" y="148" text-anchor="middle" fill="#e5e7eb" font-family="sans-serif" font-size="88" font-weight="700">' + initials + '</text></svg>';
   res.setHeader("Content-Type", "image/svg+xml");
-  res.setHeader("Cache-Control", "public, max-age=3600");
+  res.setHeader("Cache-Control", "private, max-age=3600");
   return res.send(svg);
 });
 
